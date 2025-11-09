@@ -1,0 +1,869 @@
+import React, { useState, useEffect, useRef } from "react";
+import { Activity, CheckCircle, UserCog, Users, Bell } from "lucide-react";
+import { collection, getDocs, query, orderBy, limit, Timestamp, collectionGroup, setDoc } from "firebase/firestore";
+import { db } from "../firebaseauth/myfirebase";
+import * as Chart from 'chart.js';
+
+import { MapContainer, TileLayer, useMap } from "react-leaflet";
+import "leaflet/dist/leaflet.css";
+import "leaflet.heat";
+import L from "leaflet";
+
+// Register Chart.js components
+const { Chart: ChartJS, registerables } = Chart;
+ChartJS.register(...registerables);
+
+interface ScanData {
+  diseaseName: string;
+  severity: string;
+  status: string;
+  barangay: string | null;
+  dateScanned: number;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+interface LocationData {
+  lat: number;
+  lng: number;
+  severity: string;
+  barangay: string;
+}
+
+const severityColors = {
+  mild: '#eab308',
+  moderate: '#f97316',
+  severe: '#ef4444',
+};
+
+// Disease color mapping
+const diseaseColors: { [key: string]: string } = {
+  'Brown Spot': '#3CB794',
+  'Bacterial Leaf Blight': '#2A6F7F',
+  'Sheath Blight': '#F7A36B',
+  'Tungro': '#F4D35E',
+  'Rice Blast': '#F2765D',
+};
+
+// In-memory cache for geocoding results
+const geocodeCache = new Map<string, string>();
+
+const getCachedLocation = (lat: number, lng: number): string | null => {
+  const key = `${lat.toFixed(4)}_${lng.toFixed(4)}`;
+  return geocodeCache.get(key) || null;
+};
+
+const setCachedLocation = (lat: number, lng: number, location: string) => {
+  const key = `${lat.toFixed(4)}_${lng.toFixed(4)}`;
+  geocodeCache.set(key, location);
+};
+
+// Reverse geocoding function with in-memory caching
+const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
+  const cached = getCachedLocation(lat, lng);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+      {
+        headers: {
+          'User-Agent': 'RiceCueApp/1.0'
+        }
+      }
+    );
+    
+    if (!response.ok) {
+      throw new Error('Geocoding failed');
+    }
+    
+    const data = await response.json();
+    const address = data.address || {};
+    const barangay = address.village || 
+                    address.suburb || 
+                    address.neighbourhood || 
+                    address.hamlet || 
+                    address.city_district ||
+                    address.municipality ||
+                    'Unknown Location';
+    
+    setCachedLocation(lat, lng, barangay);
+    return barangay;
+  } catch (error) {
+    console.error('Reverse geocoding error:', error);
+    return 'Location unavailable';
+  }
+};
+
+// Real-time Heatmap Layer
+const RealTimeHeatmapLayer: React.FC<{ locations: LocationData[] }> = ({ locations }) => {
+  const map = useMap();
+
+  useEffect(() => {
+    map.eachLayer((layer: any) => {
+      if (layer.options?.customLayer) map.removeLayer(layer);
+    });
+
+    const severityGroups: { [key: string]: [number, number, number][] } = {
+      mild: [],
+      moderate: [],
+      severe: []
+    };
+    
+    locations.forEach(location => {
+      const severity = location.severity;
+      if (severityGroups[severity]) {
+        severityGroups[severity].push([location.lat, location.lng, 1.0]);
+      }
+    });
+
+    const severityOrder = ['mild', 'moderate', 'severe'];
+    severityOrder.forEach(severity => {
+      const points = severityGroups[severity];
+      if (points.length > 0) {
+        const color = severityColors[severity as keyof typeof severityColors];
+        const heatLayer = (L as any).heatLayer(points, {
+          radius: 45,
+          blur: 20,
+          maxZoom: 17,
+          minOpacity: 0.35,
+          max: 1.0,
+          gradient: {
+            0.0: "transparent",
+            0.3: color + "50",
+            0.6: color + "A0",
+            1.0: color + "E0",
+          },
+        });
+        heatLayer.options.customLayer = true;
+        heatLayer.addTo(map);
+      }
+    });
+  }, [map, locations]);
+
+  return null;
+};
+
+const Overview: React.FC = () => {
+  const [activeAdmins, setActiveAdmins] = useState(0);
+  const [activeFarmers, setActiveFarmers] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [scansData, setScansData] = useState<ScanData[]>([]);
+  const [mapLocations, setMapLocations] = useState<LocationData[]>([]);
+  const [latestAnnouncement, setLatestAnnouncement] = useState<{
+    title: string;
+    content: string;
+    imageUrl?: string;
+    publishedDate?: string;
+  } | null>(null);
+  const [announcementLoading, setAnnouncementLoading] = useState(true);
+  
+  const barChartRef = useRef<HTMLCanvasElement>(null);
+  const pieChartRef = useRef<HTMLCanvasElement>(null);
+  const barChartInstance = useRef<ChartJS | null>(null);
+  const pieChartInstance = useRef<ChartJS | null>(null);
+
+  const formatDate = (timestamp: Timestamp | undefined) => {
+    if (!timestamp) return new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+    const date = timestamp.toDate();
+    return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  };
+
+  // Fetch scans data - process all locations with GPS coordinates
+  useEffect(() => {
+    const fetchScans = async () => {
+      try {
+        console.log('Fetching scans from Firestore...');
+        
+        const scansQuery = query(collectionGroup(db, 'scans'));
+        const snapshot = await getDocs(scansQuery);
+        
+        console.log('Total documents found:', snapshot.size);
+        
+        if (snapshot.empty) {
+          console.warn('No scan documents found');
+          return;
+        }
+
+        // Process cases and geocode locations with GPS coordinates
+        const scans: ScanData[] = await Promise.all(
+          snapshot.docs.map(async (docSnapshot) => {
+            const data = docSnapshot.data();
+            
+            let dateScannedValue = Date.now();
+            if (data.datescanned) {
+              if (typeof data.datescanned.toMillis === 'function') {
+                dateScannedValue = data.datescanned.toMillis();
+              } else if (typeof data.datescanned === 'number') {
+                dateScannedValue = data.datescanned;
+              }
+            } else if (data.dateScanned) {
+              if (typeof data.dateScanned === 'number') {
+                dateScannedValue = data.dateScanned;
+              }
+            }
+
+            const diseaseName = data.diseaseName || 'Unknown';
+            
+            // Get real barangay from coordinates if available
+            let locationName = data.barangay || 'Unknown';
+            
+            if (data.latitude && data.longitude) {
+              const cachedLocation = getCachedLocation(data.latitude, data.longitude);
+              if (cachedLocation) {
+                locationName = cachedLocation;
+              } else {
+                try {
+                  locationName = await reverseGeocode(data.latitude, data.longitude);
+                  await setDoc(docSnapshot.ref, { barangay: locationName }, { merge: true });
+                } catch (error) {
+                  console.error('Reverse geocoding failed for scan:', docSnapshot.id, error);
+                  locationName = data.barangay || `Lat: ${data.latitude.toFixed(4)}, Long: ${data.longitude.toFixed(4)}`;
+                }
+              }
+            }
+            
+            return {
+              diseaseName: diseaseName,
+              severity: (data.severity || 'unknown').toLowerCase(),
+              status: (data.status || 'pending').toLowerCase(),
+              barangay: locationName,
+              dateScanned: dateScannedValue,
+              latitude: data.latitude || null,
+              longitude: data.longitude || null,
+            };
+          })
+        );
+
+        const locations: LocationData[] = scans
+          .filter(scan => scan.latitude && scan.longitude)
+          .map(scan => ({
+            lat: scan.latitude!,
+            lng: scan.longitude!,
+            severity: scan.severity,
+            barangay: scan.barangay || 'Unknown',
+          }));
+
+        setScansData(scans);
+        setMapLocations(locations);
+        console.log('Processed scans:', scans.length);
+        console.log('Map locations:', locations.length);
+
+      } catch (error) {
+        console.error('Error fetching scans:', error);
+      }
+    };
+
+    fetchScans();
+  }, []);
+
+  // Calculate case status data
+  const getCaseStatusData = () => {
+    const pending = scansData.filter(s => s.status === 'pending').length;
+    const treated = scansData.filter(s => s.status === 'treated').length;
+    const archived = scansData.filter(s => s.status === 'archived' || s.status === 'archive').length;
+
+    return [
+      { label: 'Pending', value: pending, color: '#F7A36B' },
+      { label: 'Treated', value: treated, color: '#A8D386' },
+      { label: 'Archived', value: archived, color: '#6B7280' },
+    ];
+  };
+
+  // Calculate disease distribution data
+  const getDiseaseData = () => {
+    const diseases = ['Bacterial Leaf Blight', 'Brown Spot', 'Tungro', 'Sheath Blight', 'Rice Blast'];
+    const diseaseCounts: { [key: string]: number } = {};
+
+    diseases.forEach(d => { diseaseCounts[d] = 0; });
+
+    scansData.forEach(scan => {
+      if (scan.diseaseName && diseases.includes(scan.diseaseName)) {
+        diseaseCounts[scan.diseaseName] = (diseaseCounts[scan.diseaseName] || 0) + 1;
+      }
+    });
+
+    const total = Object.values(diseaseCounts).reduce((sum, n) => sum + n, 0) || 1;
+
+    return diseases
+      .map(name => {
+        const count = diseaseCounts[name] || 0;
+        return {
+          name,
+          percentage: Math.round((count / total) * 100),
+          color: diseaseColors[name] || '#6B7280'
+        };
+      })
+      .sort((a, b) => b.percentage - a.percentage)
+      .slice(0, 3);
+  };
+
+  // Calculate barangay infection data - GPS-based with overall percentage (same as Reports.tsx)
+  const getBarangayData = () => {
+    const barangayCounts: { [key: string]: number } = {};
+    
+    scansData.forEach(scan => {
+      if (scan.barangay && 
+          scan.diseaseName !== 'Healthy' &&
+          scan.barangay !== 'Unknown' &&
+          scan.barangay !== 'Unknown Location' &&
+          scan.barangay !== 'Location unavailable') {
+        barangayCounts[scan.barangay] = (barangayCounts[scan.barangay] || 0) + 1;
+      }
+    });
+
+    const totalInConsideration = Object.values(barangayCounts).reduce((sum, n) => sum + n, 0) || 1;
+
+    return Object.entries(barangayCounts)
+      .map(([name, count]) => ({
+        name,
+        percentage: Math.round((count / totalInConsideration) * 100)
+      }))
+      .sort((a, b) => b.percentage - a.percentage)
+      .slice(0, 3);
+  };
+
+  // Calculate monthly disease distribution
+  const getMonthlyData = () => {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const diseases = ['Bacterial Leaf Blight', 'Brown Spot', 'Tungro', 'Sheath Blight', 'Rice Blast'];
+    
+    const monthlyData: { [disease: string]: number[] } = {};
+    diseases.forEach(disease => {
+      monthlyData[disease] = new Array(12).fill(0);
+    });
+
+    scansData.forEach(scan => {
+      const date = new Date(scan.dateScanned);
+      const month = date.getMonth();
+      
+      if (monthlyData[scan.diseaseName]) {
+        monthlyData[scan.diseaseName][month]++;
+      }
+    });
+
+    return {
+      labels: months,
+      datasets: diseases.map(disease => ({
+        label: disease,
+        data: monthlyData[disease],
+        backgroundColor: diseaseColors[disease],
+      }))
+    };
+  };
+
+  // Calculate map stats
+  const getMapStats = () => {
+    const stats = { mild: 0, moderate: 0, severe: 0, total: 0 };
+    
+    mapLocations.forEach(location => {
+      if (stats[location.severity as keyof typeof stats] !== undefined) {
+        stats[location.severity as keyof typeof stats]++;
+        stats.total++;
+      }
+    });
+    
+    return stats;
+  };
+
+  // Calculate active and resolved cases
+  const getActiveCases = () => {
+    return scansData.filter(s => s.status === 'pending' || s.status === 'active').length;
+  };
+
+  const getResolvedCases = () => {
+    return scansData.filter(s => s.status === 'treated' || s.status === 'archived' || s.status === 'archive').length;
+  };
+
+  const getTreatedCases = () => {
+    return scansData.filter(s => s.status === 'treated').length;
+  };
+
+  const caseStatusData = getCaseStatusData();
+  const diseaseData = getDiseaseData();
+  const barangayData = getBarangayData();
+  const monthlyData = getMonthlyData();
+  const mapStats = getMapStats();
+  const activeCases = getActiveCases();
+  const resolvedCases = getResolvedCases();
+  const treatedCases = getTreatedCases();
+
+  // Fetch latest announcement
+  useEffect(() => {
+    const fetchLatestAnnouncement = async () => {
+      try {
+        setAnnouncementLoading(true);
+        const announcementsRef = collection(db, 'announcements');
+        const q = query(announcementsRef, orderBy('createdAt', 'desc'), limit(1));
+        const querySnapshot = await getDocs(q);
+        
+        if (!querySnapshot.empty) {
+          const doc = querySnapshot.docs[0];
+          const data = doc.data();
+          setLatestAnnouncement({
+            title: data.title || 'Announcement',
+            content: data.content || 'No content available.',
+            imageUrl: data.imageUrl || '/cao.jpg',
+            publishedDate: data.publishedDate || formatDate(data.createdAt)
+          });
+        } else {
+          setLatestAnnouncement({
+            title: 'No Announcements',
+            content: 'There are currently no announcements available. Check back later for updates!',
+            imageUrl: '/cao.jpg',
+            publishedDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+          });
+        }
+      } catch (error) {
+        console.error('Error fetching latest announcement:' , error);
+        setLatestAnnouncement({
+          title: 'Error Loading Announcement',
+          content: 'Unable to load announcements at this time. Please try again later.',
+          imageUrl: '/cao.jpg',
+          publishedDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+        });
+      } finally {
+        setAnnouncementLoading(false);
+      }
+    };
+
+    fetchLatestAnnouncement();
+  }, []);
+
+  useEffect(() => {
+    const fetchStats = async () => {
+      try {
+        const adminSnapshot = await getDocs(collection(db, "admins"));
+        const admins = adminSnapshot.docs.map((doc) => doc.data());
+        setActiveAdmins(
+          admins.filter((a) => {
+            const status = (a.accountStatus || a.status || '').toString().trim().toLowerCase();
+            return status === 'active';
+          }).length
+        );
+
+        const farmerSnapshot = await getDocs(collection(db, "users"));
+        const farmers = farmerSnapshot.docs.map((doc) => doc.data());
+        setActiveFarmers(farmers.filter((f) => f.status === "Active").length);
+      } catch (err) {
+        console.error("Error fetching stats:", err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchStats();
+  }, []);
+
+  useEffect(() => {
+    if (scansData.length === 0) return;
+
+    // Bar Chart
+    if (barChartRef.current) {
+      if (barChartInstance.current) {
+        barChartInstance.current.destroy();
+      }
+      
+      const ctx = barChartRef.current.getContext('2d');
+      if (ctx) {
+        barChartInstance.current = new ChartJS(ctx, {
+          type: 'bar',
+          data: monthlyData,
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: {
+                display: true,
+                position: 'bottom',
+                labels: {
+                  padding: 15,
+                  font: {
+                    size: 11
+                  },
+                  usePointStyle: true,
+                  pointStyle: 'circle',
+                }
+              },
+              tooltip: {
+                backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                padding: 12,
+                cornerRadius: 8,
+                callbacks: {
+                  title: function(context) {
+                    return context[0].label;
+                  },
+                  label: function(context) {
+                    return `${context.dataset.label}: ${context.parsed.y} cases`;
+                  }
+                }
+              }
+            },
+            scales: {
+              x: {
+                stacked: true,
+                grid: {
+                  display: false
+                },
+                ticks: {
+                  font: {
+                    size: 11
+                  }
+                }
+              },
+              y: {
+                stacked: true,
+                beginAtZero: true,
+                grid: {
+                  color: 'rgba(0, 0, 0, 0.05)',
+                },
+                ticks: {
+                  font: {
+                    size: 11
+                  }
+                }
+              }
+            }
+          }
+        });
+      }
+    }
+
+    // Pie Chart
+    if (pieChartRef.current) {
+      if (pieChartInstance.current) {
+        pieChartInstance.current.destroy();
+      }
+      
+      const ctx = pieChartRef.current.getContext('2d');
+      if (ctx) {
+        pieChartInstance.current = new ChartJS(ctx, {
+          type: 'doughnut',
+          data: {
+            labels: caseStatusData.map(d => d.label),
+            datasets: [{
+              data: caseStatusData.map(d => d.value),
+              backgroundColor: caseStatusData.map(d => d.color),
+              borderColor: '#ffffff',
+              borderWidth: 3,
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '70%',
+            plugins: {
+              legend: {
+                display: false
+              },
+              tooltip: {
+                backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                padding: 12,
+                cornerRadius: 8,
+                callbacks: {
+                  label: function(context) {
+                    const label = context.label || '';
+                    const value = context.parsed || 0;
+                    const total = caseStatusData.reduce((sum, item) => sum + item.value, 0);
+                    const percentage = total > 0 ? Math.round((value / total) * 100) : 0;
+                    return `${label}: ${value} (${percentage}%)`;
+                  }
+                }
+              }
+            }
+          }
+        });
+      }
+    }
+
+    return () => {
+      if (barChartInstance.current) barChartInstance.current.destroy();
+      if (pieChartInstance.current) pieChartInstance.current.destroy();
+    };
+  }, [scansData, monthlyData, caseStatusData]);
+
+  return (
+    <div className="space-y-6 w-full">
+      {/* Announcement Section */}
+      <div className="flex flex-col md:flex-row bg-[#e1efd8] border-2 border-[#136232] rounded-2xl shadow p-4 gap-4 sm:gap-6">
+        <div className="flex-shrink-0 flex justify-center">
+          {announcementLoading ? (
+            <div className="w-[260px] h-auto md:w-[340px] bg-gray-300 animate-pulse rounded-xl border border-[#136232]"></div>
+          ) : (
+            <img
+              src={latestAnnouncement?.imageUrl || '/RiceCue_deploy.png'}
+              alt="Announcement"
+              className="w-[260px] h-auto md:w-[340px] object-contain rounded-xl border border-[#136232]"
+              onError={(e) => {
+                e.currentTarget.src = '/RiceCue_deploy.png';
+              }}
+            />
+          )}
+        </div>
+
+        <div className="flex-1 flex flex-col justify-start md:justify-center text-center md:text-left">
+          {announcementLoading ? (
+            <div className="space-y-3">
+              <div className="h-6 bg-gray-300 rounded animate-pulse w-3/4 mx-auto md:mx-0"></div>
+              <div className="h-4 bg-gray-300 rounded animate-pulse"></div>
+              <div className="h-4 bg-gray-300 rounded animate-pulse w-5/6"></div>
+              <div className="h-4 bg-gray-300 rounded animate-pulse w-4/5"></div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-center md:justify-start gap-2 mb-2">
+                <h3 className="text-sm sm:text-base md:text-lg font-bold text-[#136232]">
+                  {latestAnnouncement?.title || '📢 Announcement'}
+                </h3>
+              </div>
+              
+              {latestAnnouncement && latestAnnouncement.title && latestAnnouncement.title.length <= 50 && (
+                <p className="text-xs sm:text-sm md:text-base text-gray-800 leading-relaxed line-clamp-5">
+                  {latestAnnouncement?.content || 'No announcements available at this time.'}
+                </p>
+              )}
+              
+              {latestAnnouncement?.publishedDate && (
+                <p className="text-xs text-gray-600 mt-2 italic">
+                  Published: {latestAnnouncement.publishedDate}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 flex flex-col">
+          <div className="flex items-center gap-2 mb-2">
+            <Users className="w-5 h-5 text-green-500" />
+            <span className="text-sm text-gray-600">Active Farmers</span>
+          </div>
+          <div className="text-2xl font-bold text-green-600">
+            {loading ? "..." : activeFarmers.toString()}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 flex flex-col">
+          <div className="flex items-center gap-2 mb-2">
+            <UserCog className="w-5 h-5 text-blue-500" />
+            <span className="text-sm text-gray-600">Active Admins</span>
+          </div>
+          <div className="text-2xl font-bold text-blue-600">
+            {loading ? "..." : activeAdmins.toString()}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 flex flex-col">
+          <div className="flex items-center gap-2 mb-2">
+            <Activity className="w-5 h-5 text-orange-500" />
+            <span className="text-sm text-gray-600">Pending Cases</span>
+          </div>
+          <div className="text-2xl font-bold text-orange-600">{activeCases}</div>
+        </div>
+
+        <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 flex flex-col">
+          <div className="flex items-center gap-2 mb-2">
+            <CheckCircle className="w-5 h-5 text-green-500" />
+            <span className="text-sm text-gray-600">Treated Cases</span>
+          </div>
+          <div className="text-2xl font-bold text-green-600">{treatedCases}</div>
+        </div>
+      </div>
+
+      {/* Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        <div className="bg-white rounded-2xl shadow p-4 sm:p-6">
+          <h3 className="text-sm sm:text-base font-semibold text-gray-800 mb-4">
+            Monthly Disease Distribution
+          </h3>
+          <div className="h-72 sm:h-80 lg:h-96">
+            {scansData.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-gray-500">
+                <p>No data available</p>
+              </div>
+            ) : (
+              <canvas ref={barChartRef}></canvas>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow p-4 sm:p-6">
+          <h3 className="text-sm sm:text-base font-semibold text-gray-800 mb-4">
+            Case Status Breakdown
+          </h3>
+          <div className="h-72 sm:h-80 lg:h-96 flex flex-col lg:flex-row gap-4 items-center justify-center">
+            {scansData.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-gray-500">
+                <p>No data available</p>
+              </div>
+            ) : (
+              <>
+                <div className="relative w-full lg:flex-1 max-w-[240px] sm:max-w-[280px] lg:max-w-sm h-40 sm:h-48 lg:h-full flex items-center justify-center">
+                  <canvas ref={pieChartRef}></canvas>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span className="text-lg sm:text-xl lg:text-2xl font-bold text-gray-800">
+                      {caseStatusData.reduce((sum, item) => sum + item.value, 0)}
+                    </span>
+                    <span className="text-[10px] sm:text-xs lg:text-sm text-gray-500">Total Cases</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 lg:flex lg:flex-col gap-x-4 sm:gap-x-6 gap-y-2 lg:gap-2 justify-center w-full lg:w-auto px-4 lg:px-0">
+                  {caseStatusData.map((item, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }}></div>
+                      <span className="text-[10px] sm:text-xs lg:text-sm text-gray-700 whitespace-nowrap">{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Diseases & Barangays */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-6">
+        <div className="bg-white rounded-2xl shadow p-4 sm:p-6">
+          <h3 className="text-sm sm:text-base font-semibold text-gray-800 mb-3 sm:mb-4">
+            Common Rice Leaf Diseases
+          </h3>
+          <div className="space-y-2 sm:space-y-3">
+            {diseaseData.length === 0 ? (
+              <p className="text-sm text-gray-500 text-center py-4">No disease data available</p>
+            ) : (
+              diseaseData.map((disease, i) => (
+                <div key={i} className="flex items-center gap-3 sm:gap-4 p-2.5 sm:p-3 bg-gray-50 rounded-xl">
+                  <div
+                    className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center flex-shrink-0"
+                    style={{ backgroundColor: disease.color + "20" }}
+                  >
+                    <div className="w-3 h-3 sm:w-4 sm:h-4 rounded-full" style={{ backgroundColor: disease.color }} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-gray-700 mb-1 truncate">{disease.name}</p>
+                    <div className="w-full bg-gray-200 rounded-full h-1.5 sm:h-2">
+                      <div
+                        className="h-1.5 sm:h-2 rounded-full"
+                        style={{ width: `${disease.percentage}%`, backgroundColor: disease.color }}
+                      />
+                    </div>
+                  </div>
+                  <span className="text-xs sm:text-sm font-bold flex-shrink-0" style={{ color: disease.color }}>
+                    {disease.percentage}%
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow p-4 sm:p-6">
+          <h3 className="text-sm sm:text-base font-semibold text-gray-800 mb-3 sm:mb-4">High-Risk Areas (GPS-based)</h3>
+          <div className="space-y-2 sm:space-y-3">
+            {barangayData.length === 0 ? (
+              <p className="text-sm text-gray-500 text-center py-4">No barangay data available</p>
+            ) : (
+              barangayData.map((item, i) => (
+                <div key={i} className="flex items-center gap-3 sm:gap-4 p-2.5 sm:p-3 bg-gray-50 rounded-xl">
+                  <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center bg-red-100 flex-shrink-0">
+                    <div className="w-3 h-3 sm:w-4 sm:h-4 rounded-full bg-red-500" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-gray-700 mb-1">{item.name}</p>
+                    <div className="w-full bg-gray-200 rounded-full h-1.5 sm:h-2">
+                      <div className="h-1.5 sm:h-2 rounded-full bg-red-500" style={{ width: `${item.percentage}%` }} />
+                    </div>
+                  </div>
+                  <span className="text-xs sm:text-sm font-bold text-red-600 flex-shrink-0">{item.percentage}%</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Real-time Map Preview */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 w-full relative z-0">
+        <div className="flex items-center justify-between mb-3 sm:mb-4">
+          <h3 className="text-sm sm:text-base font-semibold text-gray-800">
+            Geographic Disease Distribution
+          </h3>
+        </div>
+
+        {/* Map Stats */}
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3 mb-3 sm:mb-4">
+          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-2 sm:p-3">
+            <div className="flex items-center space-x-1.5 sm:space-x-2 mb-0.5 sm:mb-1">
+              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-500 rounded-full"></div>
+              <span className="text-[10px] sm:text-xs font-medium text-yellow-800">Mild</span>
+            </div>
+            <div className="text-base sm:text-lg font-bold text-yellow-600">{mapStats.mild}</div>
+            <div className="text-[10px] sm:text-xs text-gray-500">
+              {mapStats.total > 0 ? Math.round((mapStats.mild / mapStats.total) * 100) : 0}%
+            </div>
+          </div>
+          <div className="bg-orange-50 border border-orange-200 rounded-lg p-2 sm:p-3">
+            <div className="flex items-center space-x-1.5 sm:space-x-2 mb-0.5 sm:mb-1">
+              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-orange-500 rounded-full"></div>
+              <span className="text-[10px] sm:text-xs font-medium text-orange-800">Moderate</span>
+            </div>
+            <div className="text-base sm:text-lg font-bold text-orange-600">{mapStats.moderate}</div>
+            <div className="text-[10px] sm:text-xs text-gray-500">
+              {mapStats.total > 0 ? Math.round((mapStats.moderate / mapStats.total) * 100) : 0}%
+            </div>
+          </div>
+          <div className="bg-red-50 border border-red-200 rounded-lg p-2 sm:p-3">
+            <div className="flex items-center space-x-1.5 sm:space-x-2 mb-0.5 sm:mb-1">
+              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-red-500 rounded-full"></div>
+              <span className="text-[10px] sm:text-xs font-medium text-red-800">Severe</span>
+            </div>
+            <div className="text-base sm:text-lg font-bold text-red-600">{mapStats.severe}</div>
+            <div className="text-[10px] sm:text-xs text-gray-500">
+              {mapStats.total > 0 ? Math.round((mapStats.severe / mapStats.total) * 100) : 0}%
+            </div>
+          </div>
+        </div>
+
+        <div className="w-full h-[350px] sm:h-[400px] md:h-[500px] rounded-xl overflow-hidden border-2 border-gray-200">
+          {mapLocations.length === 0 ? (
+            <div className="flex items-center justify-center h-full bg-gray-100 text-gray-500">
+              <p>No location data available</p>
+            </div>
+          ) : (
+            <MapContainer
+              center={[14.0268, 121.5920]}
+              zoom={12}
+              style={{ height: "100%", width: "100%" }}
+            >
+              <TileLayer
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                attribution="&copy; OpenStreetMap contributors"
+              />
+              <RealTimeHeatmapLayer locations={mapLocations} />
+            </MapContainer>
+          )}
+        </div>
+
+        {/* Legend */}
+        <div className="mt-3 sm:mt-4 p-3 sm:p-4 bg-gray-50 rounded-lg">
+          <h4 className="text-xs sm:text-sm font-semibold text-gray-700 mb-2 sm:mb-3">Severity Legend</h4>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
+            {Object.entries(severityColors).map(([severity, color]) => (
+              <div key={severity} className="flex items-center space-x-1.5 sm:space-x-2">
+                <div className="w-3 h-3 sm:w-4 sm:h-4 rounded flex-shrink-0" style={{ backgroundColor: color }}></div>
+                <span className="text-xs sm:text-sm text-gray-600 capitalize">{severity}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Overview;
