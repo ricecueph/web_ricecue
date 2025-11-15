@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Activity, CheckCircle, UserCog, Users, Bell } from "lucide-react";
 import { collection, getDocs, query, orderBy, limit, Timestamp, collectionGroup, setDoc } from "firebase/firestore";
 import { db } from "../firebaseauth/myfirebase";
-import * as Chart from 'chart.js';
+import { Chart as ChartJS, registerables } from 'chart.js';
 
 import { MapContainer, TileLayer, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
@@ -10,7 +10,6 @@ import "leaflet.heat";
 import L from "leaflet";
 
 // Register Chart.js components
-const { Chart: ChartJS, registerables } = Chart;
 ChartJS.register(...registerables);
 
 interface ScanData {
@@ -591,19 +590,18 @@ const Overview: React.FC = () => {
       <div className="flex flex-col md:flex-row bg-[#e1efd8] border-2 border-[#136232] rounded-2xl shadow p-4 gap-4 sm:gap-6">
         <div className="flex-shrink-0 flex justify-center">
           {announcementLoading ? (
-            <div className="w-[260px] h-auto md:w-[340px] bg-gray-300 animate-pulse rounded-xl border border-[#136232]"></div>
+            <div className="w-[220px] h-[184px] md:w-[282px] md:h-[236px] bg-gray-300 animate-pulse rounded-xl border border-[#136232]"></div>
           ) : (
             <img
-              src={latestAnnouncement?.imageUrl || '/RiceCue_deploy.png'}
+              src={latestAnnouncement?.imageUrl || '/announce_cao.jpg'}
               alt="Announcement"
-              className="w-[260px] h-auto md:w-[340px] object-contain rounded-xl border border-[#136232]"
+              className="w-[220px] h-[184px] md:w-[282px] md:h-[236px] object-cover rounded-xl border border-[#136232]"
               onError={(e) => {
-                e.currentTarget.src = '/RiceCue_deploy.png';
+                e.currentTarget.src = '/announce_cao.jpg';
               }}
             />
           )}
         </div>
-
         <div className="flex-1 flex flex-col justify-start md:justify-center text-center md:text-left">
           {announcementLoading ? (
             <div className="space-y-3">
@@ -852,7 +850,7 @@ const Overview: React.FC = () => {
         {/* Legend */}
         <div className="mt-3 sm:mt-4 p-3 sm:p-4 bg-gray-50 rounded-lg">
           <h4 className="text-xs sm:text-sm font-semibold text-gray-700 mb-2 sm:mb-3">Severity Legend</h4>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3">
             {Object.entries(severityColors).map(([severity, color]) => (
               <div key={severity} className="flex items-center space-x-1.5 sm:space-x-2">
                 <div className="w-3 h-3 sm:w-4 sm:h-4 rounded flex-shrink-0" style={{ backgroundColor: color }}></div>

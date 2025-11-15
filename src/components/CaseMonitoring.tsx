@@ -174,7 +174,6 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
         setLoading(true);
       }
       setError(null);
-      
       console.log('Fetching cases from Firestore...');
       
       const scansQuery = query(collectionGroup(db, 'scans'));
@@ -184,7 +183,6 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
       
       if (snapshot.empty) {
         console.warn('No scan documents found in the scans collection');
-        setError('No cases found in the database');
         setCaseData([]);
         if (isRefresh) {
           showToast('No cases found in the database', 'info');
@@ -1482,6 +1480,37 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Summary Stats */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
+            <div className="text-xl font-bold text-blue-600">
+              {caseData.filter(c => c.status.toLowerCase().trim() !== 'healthy').length}
+            </div>
+            <div className="text-xs text-gray-600">Total Cases</div>
+          </div>
+          <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
+            <div className="text-xl font-bold text-orange-600">
+              {caseData.filter(c => c.status.toLowerCase().trim() === 'pending').length}
+            </div>
+            <div className="text-xs text-gray-600">Pending</div>
+          </div>
+          <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
+            <div className="text-xl font-bold text-green-600">
+              {caseData.filter(c => c.status.toLowerCase().trim() === 'treated').length}
+            </div>
+            <div className="text-xs text-gray-600">Treated</div>
+          </div>
+          <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
+            <div className="text-xl font-bold text-gray-700">
+              {caseData.filter(c => {
+                const status = c.status.toLowerCase().trim();
+                return status === 'archived' || status === 'archive';
+              }).length}
+            </div>
+            <div className="text-xs text-gray-600">Archived</div>
+          </div>
         </div>
 
         {/* Bulk Delete Confirmation Modal */}

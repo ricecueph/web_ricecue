@@ -77,7 +77,6 @@ const logAdminActivity = async (
 
 const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) => {
   const [activeTab, setActiveTab] = useState<'All' | 'Active' | 'Pending' | 'Rejected'>('All');
-  const [showAllRoles, setShowAllRoles] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [loading, setLoading] = useState(true);
@@ -393,12 +392,7 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
     else if (activeTab === 'Pending') matchesStatus = admin.status === 'Pending';
     else if (activeTab === 'Rejected') matchesStatus = admin.status === 'Rejected';
 
-    let matchesRole = true;
-    if (!showAllRoles && admin.role === 'super_admin') {
-      matchesRole = false;
-    }
-
-    return matchesSearch && matchesStatus && matchesRole;
+    return matchesSearch && matchesStatus;
   }).sort((a, b) => {
     let compareA: string | number = '';
     let compareB: string | number = '';
@@ -515,7 +509,7 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
   // Clear selections when filters or search changes
   useEffect(() => {
     setSelectedAdmins([]);
-  }, [activeTab, searchTerm, showAllRoles]);
+  }, [activeTab, searchTerm]);
 
   // Export Functions
   const handleExportToExcel = async () => {
@@ -533,7 +527,7 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
     const ws = XLSX.utils.json_to_sheet(currentData);
     XLSX.utils.book_append_sheet(wb, ws, 'Admins');
 
-    const fileName = `${activeTab}_Admins_Data_${showAllRoles ? 'AllRoles' : 'AdminsOnly'}.xlsx`;
+    const fileName = `${activeTab}_Admins_Data.xlsx`;
     XLSX.writeFile(wb, fileName);
     setShowExportMenu(false);
     
@@ -547,7 +541,6 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
         { 
           count: currentData.length, 
           filter: activeTab,
-          showAllRoles,
           fileName,
           timestamp: new Date().toISOString() 
         }
@@ -593,7 +586,6 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
         { 
           count: currentData.length, 
           filter: activeTab,
-          showAllRoles,
           timestamp: new Date().toISOString() 
         }
       );
@@ -610,12 +602,10 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
     csvContent += `"Pending",${admins.filter(a => a.status === 'Pending').length}\n`;
     csvContent += `"Rejected",${admins.filter(a => a.status === 'Rejected').length}\n`;
     
-    if (showAllRoles) {
-      csvContent += '\nRole Distribution\n';
-      csvContent += 'Role,Count\n';
-      csvContent += `"Super Admin",${admins.filter(a => a.role === 'super_admin').length}\n`;
-      csvContent += `"Admin",${admins.filter(a => a.role !== 'super_admin').length}\n`;
-    }
+    csvContent += '\nRole Distribution\n';
+    csvContent += 'Role,Count\n';
+    csvContent += `"Super Admin",${admins.filter(a => a.role === 'super_admin').length}\n`;
+    csvContent += `"Admin",${admins.filter(a => a.role !== 'super_admin').length}\n`;
     
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
@@ -916,9 +906,8 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                 {activeTab === tab
                   ? filteredAdmins.length
                   : admins.filter((a) => {
-                      const roleMatch = showAllRoles || a.role !== 'super_admin';
-                      if (tab === 'All') return roleMatch;
-                      return roleMatch && a.status === tab;
+                      if (tab === 'All') return true;
+                      return a.status === tab;
                     }).length}
                 )
               </button>
@@ -956,17 +945,6 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
             {/* All Roles & Export Row */}
             <div className="flex flex-row items-stretch justify-between sm:justify-end w-full gap-3">
               {/* All Roles */}
-              <button
-                onClick={() => setShowAllRoles(!showAllRoles)}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-2 shadow-md transition-all duration-200 ${
-                  showAllRoles 
-                    ? 'bg-green-500 hover:bg-green-600 text-white' 
-                    : 'bg-gray-200 hover:bg-gray-300 text-gray-700'
-                }`}
-              >
-                {showAllRoles ? '✓ All Roles' : 'All Roles'}
-              </button>
-              
               {/* Export */}
               <div className="relative">
                 <button
@@ -1067,11 +1045,9 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('name')}>
                   Name {getSortIcon('name')}
                 </th>
-                {showAllRoles && (
-                  <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold">
-                    Role
-                  </th>
-                )}
+                <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold">
+                  Role
+                </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('barangay')}>
                   Barangay {getSortIcon('barangay')}
                 </th>
@@ -1110,25 +1086,23 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-left font-semibold text-gray-900">
                     {getFullName(admin)}
                   </td>
-                  {showAllRoles && (
-                    <td className="px-4 sm:px-6 py-3 sm:py-4">
-                      <span className={`px-2 sm:px-3 py-1 rounded-full text-[10px] sm:text-xs font-semibold inline-flex flex-col sm:flex-row items-center justify-center leading-tight ${
-                        admin.role === 'super_admin' 
-                          ? 'bg-green-100 text-green-700' 
-                          : 'bg-blue-100 text-blue-700'
-                      }`}>
-                        {admin.role === 'super_admin' ? (
-                          <>
-                            <span className="sm:hidden">Super</span>
-                            <span className="sm:hidden">Admin</span>
-                            <span className="hidden sm:inline">Super Admin</span>
-                          </>
-                        ) : (
-                          'Admin'
-                        )}
-                      </span>
-                    </td>
-                  )}
+                  <td className="px-4 sm:px-6 py-3 sm:py-4">
+                    <span className={`px-2 sm:px-3 py-1 rounded-full text-[10px] sm:text-xs font-semibold inline-flex flex-col sm:flex-row items-center justify-center leading-tight ${
+                      admin.role === 'super_admin' 
+                        ? 'bg-green-100 text-green-700' 
+                        : 'bg-blue-100 text-blue-700'
+                    }`}>
+                      {admin.role === 'super_admin' ? (
+                        <>
+                          <span className="sm:hidden">Super</span>
+                          <span className="sm:hidden">Admin</span>
+                          <span className="hidden sm:inline">Super Admin</span>
+                        </>
+                      ) : (
+                        'Admin'
+                      )}
+                    </span>
+                  </td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-gray-700 break-words">
                     {admin.barangay || admin.homeAddress}
                   </td>
@@ -1193,8 +1167,8 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
               ))}
               {filteredAdmins.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={showAllRoles ? 8 : 7} className="text-center py-8 text-gray-400">
-                    <div className="flex flex-col items-center">
+                  <td colSpan={9} className="py-8 text-gray-400">
+                    <div className="flex flex-col items-center justify-center text-center h-full">
                       <UserCog className="w-12 h-12 text-gray-300 mb-2" />
                       <p className="text-lg">No administrators found</p>
                       <p className="text-sm">Try adjusting your search or filter criteria</p>
@@ -1207,19 +1181,11 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
         </div>
 
         {/* Summary Stats */}
-        <div className={`grid ${showAllRoles ? 'grid-cols-2 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-4'} gap-4`}>
+        <div className={`grid grid-cols-2 md:grid-cols-4 gap-4`}>
           <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
             <div className="text-xl font-bold text-blue-600">{admins.length}</div>
             <div className="text-xs text-gray-600">Total Admins</div>
           </div>
-          {showAllRoles && (
-            <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
-              <div className="text-xl font-bold text-green-600">
-                {admins.filter(a => a.role === 'super_admin').length}
-              </div>
-              <div className="text-xs text-gray-600">Super Admins</div>
-            </div>
-          )}
           <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
             <div className="text-xl font-bold text-green-600">
               {admins.filter(a => a.status === 'Active').length}

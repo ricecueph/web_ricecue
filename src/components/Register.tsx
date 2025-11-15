@@ -1,14 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, CheckCircle, XCircle, AlertCircle, X } from 'lucide-react';
+import { Eye, EyeOff, CheckCircle, XCircle, AlertCircle, X, ArrowLeft, ArrowRight } from 'lucide-react';
 import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
 import { auth, db } from '../firebaseauth/myfirebase';
 
-
 interface RegisterProps {
   onBack: () => void;
 }
-
 
 interface Toast {
   id: number;
@@ -16,8 +14,8 @@ interface Toast {
   message: string;
 }
 
-
 const Register: React.FC<RegisterProps> = ({ onBack }) => {
+  const [currentStep, setCurrentStep] = useState(1);
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -44,7 +42,6 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-
   const showToast = (type: 'success' | 'error' | 'info', message: string) => {
     const id = Date.now();
     setToasts(prev => [...prev, { id, type, message }]);
@@ -54,11 +51,9 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
     }, 5000);
   };
 
-
   const removeToast = (id: number) => {
     setToasts(prev => prev.filter(toast => toast.id !== id));
   };
-
 
   const calculateAge = (day: number, month: number, year: number): number => {
     const today = new Date();
@@ -84,7 +79,6 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-
   const handleInputChange = (field: string, value: string) => {
     setFormData(prev => ({
       ...prev,
@@ -92,28 +86,104 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
     }));
   };
 
+  const validateStep1 = (): boolean => {
+    if (!formData.firstName.trim()) {
+      showToast('error', 'First name is required');
+      return false;
+    }
+    if (!formData.lastName.trim()) {
+      showToast('error', 'Last name is required');
+      return false;
+    }
+    if (!formData.mobileNumber || formData.mobileNumber.length !== 11) {
+      showToast('error', 'Please enter a valid 11-digit mobile number');
+      return false;
+    }
+    if (!formData.sex) {
+      showToast('error', 'Please select your sex');
+      return false;
+    }
+    const day = parseInt(formData.birthDay);
+    const month = parseInt(formData.birthMonth);
+    const year = parseInt(formData.birthYear);
+    if (!day || !month || !year || day < 1 || day > 31 || month < 1 || month > 12) {
+      showToast('error', 'Please enter a valid birth date');
+      return false;
+    }
+    if (!formData.street.trim()) {
+      showToast('error', 'Street address is required');
+      return false;
+    }
+    if (!formData.barangay.trim()) {
+      showToast('error', 'Barangay is required');
+      return false;
+    }
+    if (!formData.municipality.trim()) {
+      showToast('error', 'Municipality is required');
+      return false;
+    }
+    if (!formData.province.trim()) {
+      showToast('error', 'Province is required');
+      return false;
+    }
+    return true;
+  };
+
+  const validateStep2 = (): boolean => {
+    if (!formData.email.trim()) {
+      showToast('error', 'Email is required');
+      return false;
+    }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(formData.email)) {
+      showToast('error', 'Please enter a valid email address');
+      return false;
+    }
+    if (!formData.password) {
+      showToast('error', 'Password is required');
+      return false;
+    }
+    if (formData.password.length < 6) {
+      showToast('error', 'Password should be at least 6 characters');
+      return false;
+    }
+    if (formData.password !== formData.confirmPassword) {
+      showToast('error', 'Passwords do not match');
+      return false;
+    }
+    if (!termsAccepted) {
+      showToast('error', 'Please accept the terms and conditions');
+      return false;
+    }
+    return true;
+  };
+
+  const handleNext = () => {
+    if (currentStep === 1) {
+      if (validateStep1()) {
+        setCurrentStep(2);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  };
+
+  const handlePrevious = () => {
+    if (currentStep === 2) {
+      setCurrentStep(1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (formData.password !== formData.confirmPassword) {
-      showToast('error', 'Passwords do not match');
+    if (!validateStep2()) {
       return;
     }
-
-    if (!termsAccepted) {
-      showToast('error', 'Please accept the terms and conditions');
-      return;
-    }
-
+    
     const day = parseInt(formData.birthDay);
     const month = parseInt(formData.birthMonth);
     const year = parseInt(formData.birthYear);
-
-    if (!day || !month || !year || day < 1 || day > 31 || month < 1 || month > 12) {
-      showToast('error', 'Please enter a valid birth date');
-      return;
-    }
     
     setLoading(true);
     
@@ -182,17 +252,16 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
       
       showToast('error', message);
       console.error("Error registering admin:", error);
+    } finally {
       setLoading(false);
     }
   };
-
 
   const currentYear = new Date().getFullYear();
   const yearOptions = [];
   for (let i = currentYear - 18; i >= currentYear - 100; i--) {
     yearOptions.push(i);
   }
-
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-700 to-lime-600 overflow-x-hidden">
@@ -249,7 +318,6 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
       {showTermsModal && (
         <div className="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-black/50">
           <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col">
-            {/* Modal Header */}
             <div className="flex items-center justify-between p-6 border-b border-gray-200">
               <h3 className="text-xl sm:text-2xl font-bold text-gray-800">Terms and Conditions</h3>
               <button
@@ -260,7 +328,6 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
               </button>
             </div>
 
-            {/* Modal Content */}
             <div className="overflow-y-auto p-6 space-y-6 text-sm sm:text-base text-gray-700">
               <section>
                 <h4 className="text-lg font-bold text-gray-800 mb-3">Acceptance of Terms</h4>
@@ -352,7 +419,6 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
               </section>
             </div>
 
-            {/* Modal Footer */}
             <div className="flex gap-3 p-6 border-t border-gray-200">
               <button
                 onClick={() => setShowTermsModal(false)}
@@ -412,324 +478,362 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
               />
             </div>
 
-            <h2 className="text-2xl sm:text-3xl font-bold text-center text-gray-800 mb-4 sm:mb-6">Admin Registration</h2>
-
-            <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs sm:text-sm">
-              <p className="text-blue-800">
-                <strong>Note:</strong> Your account will be pending approval after registration. A super administrator must approve your account before you can sign in.
-              </p>
+            <h2 className="text-2xl sm:text-3xl font-bold text-center text-gray-800 mb-2">Admin Registration</h2>
+            
+            {/* Step Indicator */}
+            <div className="flex items-center justify-center mb-6">
+              <div className="flex items-center gap-2">
+                <div className={`flex items-center justify-center w-8 h-8 rounded-full font-semibold text-sm ${
+                  currentStep === 1 ? 'bg-[#FDA800] text-white' : 'bg-green-100 text-green-700'
+                }`}>
+                  1
+                </div>
+                <div className={`h-1 w-12 sm:w-20 ${currentStep === 2 ? 'bg-[#FDA800]' : 'bg-gray-300'}`}></div>
+                <div className={`flex items-center justify-center w-8 h-8 rounded-full font-semibold text-sm ${
+                  currentStep === 2 ? 'bg-[#FDA800] text-white' : 'bg-gray-300 text-gray-600'
+                }`}>
+                  2
+                </div>
+              </div>
             </div>
 
+            <p className="text-center text-sm text-gray-600 mb-4">
+              {currentStep === 1 ? 'Step 1: Personal Information' : 'Step 2: Account Credentials'}
+            </p>
+
+            {currentStep === 1 && (
+              <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs sm:text-sm">
+                <p className="text-blue-800">
+                  <strong>Note:</strong> Your account will be pending approval after registration.
+                </p>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
-              {/* Name Fields */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                    First Name <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.firstName}
-                    onChange={(e) => handleInputChange('firstName', e.target.value)}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                    required
-                    disabled={loading}
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                    Last Name <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.lastName}
-                    onChange={(e) => handleInputChange('lastName', e.target.value)}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                    required
-                    disabled={loading}
-                  />
-                </div>
-              </div>
+              {/* Step 1: Personal Information */}
+              {currentStep === 1 && (
+                <>
+                  {/* Name Fields */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                        First Name <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.firstName}
+                        onChange={(e) => handleInputChange('firstName', e.target.value)}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                        disabled={loading}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                        Last Name <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.lastName}
+                        onChange={(e) => handleInputChange('lastName', e.target.value)}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                        disabled={loading}
+                      />
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">Middle Initial</label>
-                  <input
-                    type="text"
-                    value={formData.middleInitial}
-                    onChange={(e) => handleInputChange('middleInitial', e.target.value.toUpperCase())} 
-                    maxLength={1}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                    disabled={loading}
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">Suffix</label>
-                  <select
-                    value={formData.suffix}
-                    onChange={(e) => handleInputChange('suffix', e.target.value)}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                    disabled={loading}
-                  >
-                    <option value="">Select Suffix</option>
-                    <option value="Jr.">Jr.</option>
-                    <option value="Sr.">Sr.</option>
-                    <option value="II">II</option>
-                    <option value="III">III</option>
-                    <option value="IV">IV</option>
-                    <option value="V">V</option>
-                  </select>
-                </div>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">Middle Initial</label>
+                      <input
+                        type="text"
+                        value={formData.middleInitial}
+                        onChange={(e) => handleInputChange('middleInitial', e.target.value.toUpperCase())}
+                        maxLength={1}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                        disabled={loading}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">Suffix</label>
+                      <select
+                        value={formData.suffix}
+                        onChange={(e) => handleInputChange('suffix', e.target.value)}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                        disabled={loading}
+                      >
+                        <option value="">Select Suffix</option>
+                        <option value="Jr.">Jr.</option>
+                        <option value="Sr.">Sr.</option>
+                        <option value="II">II</option>
+                        <option value="III">III</option>
+                        <option value="IV">IV</option>
+                        <option value="V">V</option>
+                      </select>
+                    </div>
+                  </div>
 
-              {/* Contact and Gender */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                    Mobile Number <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="tel"
-                    value={formData.mobileNumber}
-                    onChange={(e) => {
-                      const value = e.target.value.replace(/\D/g, '').slice(0, 11);
-                      handleInputChange('mobileNumber', value);
-                    }}
-                    pattern="\d{11}"
-                    inputMode="numeric"
-                    maxLength={11}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                    required
-                    disabled={loading}
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                    Sex <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    value={formData.sex}
-                    onChange={(e) => handleInputChange('sex', e.target.value)}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                    required
-                    disabled={loading}
-                  >
-                    <option value="">Select Sex</option>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="I prefer not to say">I prefer not to say</option>
-                  </select>
-                </div>
-              </div>
+                  {/* Contact and Gender */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                        Mobile Number <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        value={formData.mobileNumber}
+                        onChange={(e) => {
+                          const value = e.target.value.replace(/\D/g, '').slice(0, 11);
+                          handleInputChange('mobileNumber', value);
+                        }}
+                        inputMode="numeric"
+                        maxLength={11}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                        disabled={loading}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                        Sex <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={formData.sex}
+                        onChange={(e) => handleInputChange('sex', e.target.value)}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                        disabled={loading}
+                      >
+                        <option value="">Select Sex</option>
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="I prefer not to say">I prefer not to say</option>
+                      </select>
+                    </div>
+                  </div>
 
-              {/* Birth Date */}
-              <div>
-                <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                  Birth Date <span className="text-red-500">*</span>
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={formData.birthMonth}
-                    onChange={(e) => handleInputChange('birthMonth', e.target.value)}
-                    className="px-2 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-xs sm:text-base"
-                    required
-                    disabled={loading}
-                  >
-                    <option value="">Month</option>
-                    {Array.from({ length: 12 }, (_, i) => (
-                      <option key={i + 1} value={i + 1}>
-                        {new Date(0, i).toLocaleString('default', { month: 'long' })}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={formData.birthDay}
-                    onChange={(e) => handleInputChange('birthDay', e.target.value)}
-                    className="px-2 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-xs sm:text-base"
-                    required
-                    disabled={loading}
-                  >
-                    <option value="">Day</option>
-                    {Array.from({ length: 31 }, (_, i) => (
-                      <option key={i + 1} value={i + 1}>{i + 1}</option>
-                    ))}
-                  </select>
-                  <select
-                    value={formData.birthYear}
-                    onChange={(e) => handleInputChange('birthYear', e.target.value)}
-                    className="px-2 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-xs sm:text-base"
-                    required
-                    disabled={loading}
-                  >
-                    <option value="">Year</option>
-                    {yearOptions.map(year => (
-                      <option key={year} value={year}>{year}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+                  {/* Birth Date */}
+                  <div>
+                    <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                      Birth Date <span className="text-red-500">*</span>
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        value={formData.birthMonth}
+                        onChange={(e) => handleInputChange('birthMonth', e.target.value)}
+                        className="px-2 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-xs sm:text-base"
+                        disabled={loading}
+                      >
+                        <option value="">Month</option>
+                        {Array.from({ length: 12 }, (_, i) => (
+                          <option key={i + 1} value={i + 1}>
+                            {new Date(0, i).toLocaleString('default', { month: 'long' })}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={formData.birthDay}
+                        onChange={(e) => handleInputChange('birthDay', e.target.value)}
+                        className="px-2 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-xs sm:text-base"
+                        disabled={loading}
+                      >
+                        <option value="">Day</option>
+                        {Array.from({ length: 31 }, (_, i) => (
+                          <option key={i + 1} value={i + 1}>{i + 1}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={formData.birthYear}
+                        onChange={(e) => handleInputChange('birthYear', e.target.value)}
+                        className="px-2 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-xs sm:text-base"
+                        disabled={loading}
+                      >
+                        <option value="">Year</option>
+                        {yearOptions.map(year => (
+                          <option key={year} value={year}>{year}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
 
-              {/* Address Fields */}
-              <div>
-                <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                  Street Address <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={formData.street}
-                  onChange={(e) => handleInputChange('street', e.target.value)}
-                  className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                  required
-                  disabled={loading}
-                />
-              </div>
+                  {/* Address Fields */}
+                  <div>
+                    <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                      Street Address <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.street}
+                      onChange={(e) => handleInputChange('street', e.target.value)}
+                      className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                      disabled={loading}
+                    />
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                    Barangay <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.barangay}
-                    onChange={(e) => handleInputChange('barangay', e.target.value)}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                    required
-                    disabled={loading}
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                    Municipality <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.municipality}
-                    onChange={(e) => handleInputChange('municipality', e.target.value)}
-                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:outline-none focus:ring-4 focus:ring-lime-300 text-sm sm:text-base"
-                    required
-                    disabled={loading}
-                  />
-                </div>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                        Barangay <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.barangay}
+                        onChange={(e) => handleInputChange('barangay', e.target.value)}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                        disabled={loading}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                        Municipality <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.municipality}
+                        onChange={(e) => handleInputChange('municipality', e.target.value)}
+                        className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:outline-none focus:ring-4 focus:ring-lime-300 text-sm sm:text-base"
+                        disabled={loading}
+                      />
+                    </div>
+                  </div>
 
-              <div>
-                <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                  Province <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={formData.province}
-                  onChange={(e) => handleInputChange('province', e.target.value)}
-                  className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                  required
-                  disabled={loading}
-                />
-              </div>
+                  <div>
+                    <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                      Province <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.province}
+                      onChange={(e) => handleInputChange('province', e.target.value)}
+                      className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                      disabled={loading}
+                    />
+                  </div>
 
-              {/* Account Credentials */}
-              <div>
-                <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                  Email <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="email"
-                  value={formData.email}
-                  onChange={(e) => handleInputChange('email', e.target.value)}
-                  className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                  required
-                  disabled={loading}
-                />
-              </div>
-
-              <div className="relative">
-                <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                  Password <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={formData.password}
-                  onChange={(e) => handleInputChange('password', e.target.value)}
-                  autoComplete="new-password"
-                  className="w-full px-3 sm:px-4 py-2 sm:py-3 pr-10 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                  required
-                  disabled={loading}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-8 sm:top-9 text-gray-400 hover:text-gray-600"
-                  disabled={loading}
-                >
-                  {showPassword ? <EyeOff size={18} className="sm:w-5 sm:h-5" /> : <Eye size={18} className="sm:w-5 sm:h-5" />}
-                </button>
-              </div>
-
-              <div className="relative">
-                <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
-                  Confirm Password <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  value={formData.confirmPassword}
-                  onChange={(e) => handleInputChange('confirmPassword', e.target.value)}
-                  autoComplete="new-password"
-                  className="w-full px-3 sm:px-4 py-2 sm:py-3 pr-10 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
-                  required
-                  disabled={loading}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-3 top-8 sm:top-9 text-gray-400 hover:text-gray-600"
-                  disabled={loading}
-                >
-                  {showConfirmPassword ? <EyeOff size={18} className="sm:w-5 sm:h-5" /> : <Eye size={18} className="sm:w-5 sm:h-5" />}
-                </button>
-              </div>
-
-              {/* Terms and Conditions */}
-              <div className="flex items-start space-x-2">
-                <input
-                  type="checkbox"
-                  id="terms"
-                  checked={termsAccepted}
-                  onChange={(e) => setTermsAccepted(e.target.checked)}
-                  className="mt-1 w-4 h-4 text-lime-600 bg-gray-100 border-gray-300 rounded focus:ring-lime-500"
-                  required
-                  disabled={loading}
-                />
-                <label htmlFor="terms" className="text-xs sm:text-sm text-gray-700">
-                  I accept the{' '}
                   <button
                     type="button"
-                    onClick={() => setShowTermsModal(true)}
-                    className="text-[#FDA800] hover:text-[#e69500] font-semibold underline"
+                    onClick={handleNext}
                     disabled={loading}
+                    className="w-full py-2.5 sm:py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] disabled:bg-gray-400 text-white font-bold text-base sm:text-lg shadow-md hover:shadow-xl transition-transform duration-200 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                   >
-                    terms and conditions
-                  </button>{' '}
-                  <span className="text-red-500">*</span>
-                </label>
-              </div>
+                    Next
+                    <ArrowRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 sm:py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] disabled:bg-gray-400 text-white font-bold text-base sm:text-lg shadow-md hover:shadow-xl transition-transform duration-200 disabled:cursor-not-allowed"
-              >
-                {loading ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                    </svg>
-                    Registering...
-                  </span>
-                ) : (
-                  'Register Admin'
-                )}
-              </button>
+              {/* Step 2: Account Credentials */}
+              {currentStep === 2 && (
+                <>
+                  <div>
+                    <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                      Email <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      value={formData.email}
+                      onChange={(e) => handleInputChange('email', e.target.value)}
+                      className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                      disabled={loading}
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                      Password <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={formData.password}
+                      onChange={(e) => handleInputChange('password', e.target.value)}
+                      autoComplete="new-password"
+                      className="w-full px-3 sm:px-4 py-2 sm:py-3 pr-10 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                      disabled={loading}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-8 sm:top-9 text-gray-400 hover:text-gray-600"
+                      disabled={loading}
+                    >
+                      {showPassword ? <EyeOff size={18} className="sm:w-5 sm:h-5" /> : <Eye size={18} className="sm:w-5 sm:h-5" />}
+                    </button>
+                  </div>
+
+                  <div className="relative">
+                    <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                      Confirm Password <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      value={formData.confirmPassword}
+                      onChange={(e) => handleInputChange('confirmPassword', e.target.value)}
+                      autoComplete="new-password"
+                      className="w-full px-3 sm:px-4 py-2 sm:py-3 pr-10 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                      disabled={loading}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      className="absolute right-3 top-8 sm:top-9 text-gray-400 hover:text-gray-600"
+                      disabled={loading}
+                    >
+                      {showConfirmPassword ? <EyeOff size={18} className="sm:w-5 sm:h-5" /> : <Eye size={18} className="sm:w-5 sm:h-5" />}
+                    </button>
+                  </div>
+
+                  {/* Terms and Conditions */}
+                  <div className="flex items-start space-x-2">
+                    <input
+                      type="checkbox"
+                      id="terms"
+                      checked={termsAccepted}
+                      onChange={(e) => setTermsAccepted(e.target.checked)}
+                      className="mt-1 w-4 h-4 text-lime-600 bg-gray-100 border-gray-300 rounded focus:ring-lime-500"
+                      disabled={loading}
+                    />
+                    <label htmlFor="terms" className="text-xs sm:text-sm text-gray-700">
+                      I accept the{' '}
+                      <button
+                        type="button"
+                        onClick={() => setShowTermsModal(true)}
+                        className="text-[#FDA800] hover:text-[#e69500] font-semibold underline"
+                        disabled={loading}
+                      >
+                        terms and conditions
+                      </button>{' '}
+                      <span className="text-red-500">*</span>
+                    </label>
+                  </div>
+
+                  {/* Navigation Buttons */}
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={handlePrevious}
+                      disabled={loading}
+                      className="flex-1 py-2.5 sm:py-3 rounded-xl bg-gray-200 hover:bg-gray-300 disabled:bg-gray-400 text-gray-700 font-bold text-base sm:text-lg shadow-md hover:shadow-xl transition-transform duration-200 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                      Back
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="flex-1 py-2.5 sm:py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] disabled:bg-gray-400 text-white font-bold text-base sm:text-lg shadow-md hover:shadow-xl transition-transform duration-200 disabled:cursor-not-allowed"
+                    >
+                      {loading ? (
+                        <span className="flex items-center justify-center gap-2">
+                          <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                          </svg>
+                          Registering...
+                        </span>
+                      ) : (
+                        'Register Admin'
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
 
               <div className="text-center mt-3 sm:mt-4">
                 <p className="text-xs sm:text-sm text-gray-700">

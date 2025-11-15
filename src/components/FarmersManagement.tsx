@@ -9,7 +9,7 @@ interface Farmer {
   address: string;
   fullAddress?: string;
   date: string;
-  status: 'Active' | 'Pending' | 'Rejected';
+  status: 'approved' | 'pending' | 'rejected';
   email?: string;
   mobileNumber?: string;
   farmersIdNumber?: string;
@@ -40,6 +40,24 @@ interface Toast {
   message: string;
   type: 'success' | 'error' | 'info';
 }
+
+const STATUS_MAP = {
+  Active: 'approved',
+  Pending: 'pending',
+  Rejected: 'rejected',
+} as const;
+
+const DISPLAY_STATUS = {
+  approved: 'Active',
+  pending: 'Pending',
+  rejected: 'Rejected',
+} as const;
+
+const statusColor: Record<'approved' | 'pending' | 'rejected', string> = {
+  approved: 'bg-green-100 text-green-800',
+  pending: 'bg-orange-100 text-orange-700',
+  rejected: 'bg-red-100 text-red-700',
+};
 
 const logAdminActivity = async (
   db: Firestore,
@@ -84,7 +102,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
   const [showImageModal, setShowImageModal] = useState(false);
   const [farmerToDelete, setFarmerToDelete] = useState<Farmer | null>(null);
   const [farmerToUpdate, setFarmerToUpdate] = useState<Farmer | null>(null);
-  const [newStatus, setNewStatus] = useState<'Active' | 'Pending' | 'Rejected'>('Active');
+  const [newStatus, setNewStatus] = useState<'approved' | 'pending' | 'rejected'>('pending');
   const [sortColumn, setSortColumn] = useState<'name' | 'barangay' | 'landSize' | 'mobile' | 'status'>('name');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -182,13 +200,18 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
           registrationDate = new Date().toISOString().split('T')[0];
         }
         
+        const rawStatus = (data.status || 'pending').toLowerCase();
+        const status = ['approved', 'pending', 'rejected'].includes(rawStatus)
+        ? (rawStatus as 'approved' | 'pending' | 'rejected')
+        : 'pending';
+
         farmersList.push({
           id: doc.id,
           name: fullName,
           address: address,
           fullAddress: data.fullAddress || '',
           date: registrationDate,
-          status: data.status || 'Pending',
+          status: status,
           email: data.email || '',
           mobileNumber: mobileNumber,
           farmersIdNumber: data.farmersIdNumber || '',
@@ -297,9 +320,9 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
       (farmer.farmersIdNumber && farmer.farmersIdNumber.toLowerCase().includes(searchTerm.toLowerCase()));
 
     if (activeTab === 'All') return matchesSearch;
-    if (activeTab === 'Active') return matchesSearch && farmer.status === 'Active';
-    if (activeTab === 'Pending') return matchesSearch && farmer.status === 'Pending';
-    if (activeTab === 'Rejected') return matchesSearch && farmer.status === 'Rejected';
+    if (activeTab === 'Active') return matchesSearch && farmer.status === 'approved';
+    if (activeTab === 'Pending') return matchesSearch && farmer.status === 'pending';
+    if (activeTab === 'Rejected') return matchesSearch && farmer.status === 'rejected';
     return false;
   }).sort((a, b) => {
     let compareA: string | number = '';
@@ -438,7 +461,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
       'Land Size': farmer.landSize || '',
       'Number of Fields': farmer.numberOfFields || '',
       'Registration Date': formatDate(farmer.date),
-      Status: farmer.status
+      Status: DISPLAY_STATUS[farmer.status]
     }));
 
     const wb = XLSX.utils.book_new();
@@ -482,7 +505,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
       'Land Size': farmer.landSize || '',
       'Number of Fields': farmer.numberOfFields || '',
       'Registration Date': formatDate(farmer.date),
-      Status: farmer.status
+      Status: DISPLAY_STATUS[farmer.status]
     }));
 
     const headers = Object.keys(currentData[0] || {});
@@ -524,9 +547,9 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
     
     csvContent += 'Status Distribution\n';
     csvContent += 'Status,Count\n';
-    csvContent += `"Active",${farmers.filter(f => f.status === 'Active').length}\n`;
-    csvContent += `"Pending",${farmers.filter(f => f.status === 'Pending').length}\n`;
-    csvContent += `"Rejected",${farmers.filter(f => f.status === 'Rejected').length}\n`;
+    csvContent += `"Active",${farmers.filter(f => f.status === 'approved').length}\n`;
+    csvContent += `"Pending",${farmers.filter(f => f.status === 'pending').length}\n`;
+    csvContent += `"Rejected",${farmers.filter(f => f.status === 'rejected').length}\n`;
     
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
@@ -638,12 +661,12 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
         await logAdminActivity(
           db,
           currentUser.uid || currentUser.id,
-          `Updated farmer status: ${farmerName} from ${previousStatus} to ${newStatus}`,
+          `Updated farmer status: ${farmerName} from ${DISPLAY_STATUS[previousStatus]} to ${DISPLAY_STATUS[newStatus]}`,
           { 
             updatedFarmerId: farmerToUpdate.id,
             updatedFarmerEmail: farmerToUpdate.email,
-            previousStatus,
-            newStatus,
+            previousStatus: DISPLAY_STATUS[previousStatus],
+            newStatus: DISPLAY_STATUS[newStatus],
             timestamp: new Date().toISOString() 
           }
         );
@@ -653,11 +676,11 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
       setFarmerToUpdate(null);
 
       let message = '';
-      if (newStatus === 'Active') {
+      if (newStatus === 'approved') {
         message = `${farmerName} can now log in and access the system`;
-      } else if (newStatus === 'Rejected') {
+      } else if (newStatus === 'rejected') {
         message = `${farmerName}'s access has been revoked`;
-      } else if (newStatus === 'Pending') {
+      } else if (newStatus === 'pending') {
         message = `${farmerName}'s account is now pending approval`;
       }
       
@@ -1000,11 +1023,9 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   <td className="px-4 sm:px-6 py-3 sm:py-4 font-mono text-gray-700">{farmer.landSize || 'N/A'}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 font-mono text-gray-700">{farmer.mobileNumber}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-semibold ${statusColor[farmer.status]}`}
-                    >
-                      {farmer.status}
-                    </span>
+                  <span className={`px-3 py-1 rounded-full ... ${statusColor[farmer.status]}`}>
+                  {DISPLAY_STATUS[farmer.status]}
+                  </span>
                   </td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-center flex justify-center gap-2">
                     {/* View Button */}
@@ -1312,12 +1333,11 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   <label className="block text-sm font-medium text-gray-600 mb-2">Select Status</label>
                   <select
                     value={newStatus}
-                    onChange={(e) => setNewStatus(e.target.value as 'Active' | 'Pending' | 'Rejected')}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
+                    onChange={(e) => setNewStatus(e.target.value as 'approved' | 'pending' | 'rejected')}
                   >
-                    <option value="Active">Active - Can log in</option>
-                    <option value="Pending">Pending - Awaiting approval</option>
-                    <option value="Rejected">Rejected - Access denied</option>
+                    <option value="approved">Active - Can log in</option>
+                    <option value="pending">Pending - Awaiting approval</option>
+                    <option value="rejected">Rejected - Access denied</option>
                   </select>
                 </div>
                 
