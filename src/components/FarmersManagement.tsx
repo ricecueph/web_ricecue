@@ -298,11 +298,11 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
 
   const getSortIcon = (column: 'name' | 'age' | 'dob' | 'barangay' | 'mobile' | 'status') => {
     if (sortColumn !== column) {
-      return <ArrowUpDown className="w-3.5 h-3.5 inline ml-1 opacity-40" />;
+      return <ArrowUpDown className="w-3.5 h-3.5 opacity-40" />;
     }
     return sortDirection === 'asc' 
-      ? <ArrowUp className="w-3.5 h-3.5 inline ml-1" />
-      : <ArrowDown className="w-3.5 h-3.5 inline ml-1" />;
+      ? <ArrowUp className="w-3.5 h-3.5" />
+      : <ArrowDown className="w-3.5 h-3.5" />;
   };
 
   const filteredFarmers = farmers.filter((farmer) => {
@@ -967,7 +967,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
 
         {/* Table */}
         <div className="overflow-x-auto bg-white shadow-md rounded-2xl">
-          <table className="w-full min-w-[700px] sm:min-w-[1000px] table-fixed text-xs sm:text-sm text-center text-gray-700">
+          <table className="w-full min-w-[1400px] text-xs sm:text-sm text-center text-gray-700">
             <thead className="bg-gray-50 text-gray-500 uppercase">
               <tr>
                 <th className="px-4 py-3 sm:py-4 w-12">
@@ -984,13 +984,15 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('name')}
                 >
-                  Name {getSortIcon('name')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Name {getSortIcon('name')}
+                  </span>
                 </th>
                 <th 
                   className="px-3 sm:px-4 py-3 sm:py-4 w-24 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('age')}
                 >
-                  <span className="flex items-center justify-center">
+                  <span className="flex items-center justify-center gap-1">
                     Age {getSortIcon('age')}
                   </span>
                 </th>
@@ -998,25 +1000,33 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('dob')}
                 >
-                  Date of Birth {getSortIcon('dob')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Date of Birth {getSortIcon('dob')}
+                  </span>
                 </th>
                 <th 
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('barangay')}
                 >
-                  Barangay {getSortIcon('barangay')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Barangay {getSortIcon('barangay')}
+                  </span>
                 </th>
                 <th 
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('mobile')}
                 >
-                  Mobile No. {getSortIcon('mobile')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Mobile No. {getSortIcon('mobile')}
+                  </span>
                 </th>
                 <th 
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('status')}
                 >
-                  Status {getSortIcon('status')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Status {getSortIcon('status')}
+                  </span>
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center">Actions</th>
               </tr>

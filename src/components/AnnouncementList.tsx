@@ -752,23 +752,36 @@ const AnnouncementList: React.FC<AnnouncementListProps> = ({ db, user, currentUs
   // Create View
   if (currentView === 'create') {
     return (
-      <div className="space-y-4 md:space-y-6">
+      <div className="space-y-6">
         {/* Header */}
-        <div className="flex items-start space-x-3 sm:space-x-4">
-          <button
-            onClick={handleBack}
-            className="text-gray-600 hover:text-gray-800 p-2 hover:bg-gray-100 rounded-lg transition-colors mt-1"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-green-700">Create a New Announcement</h1>
-            <p className="text-sm sm:text-base text-gray-600 mt-1">Please fill up the form below to add a new announcement</p>
+        <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-4 sm:p-6 lg:p-8">
+          <div className="flex items-center space-x-3 sm:space-x-4 mb-3 sm:mb-4">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-green-500 to-green-600 rounded-xl flex items-center justify-center">
+              <Bell className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">Create New Announcement</h1>
+              <p className="text-sm sm:text-base text-gray-600">Fill in the details to publish a new announcement</p>
+            </div>
           </div>
+          <div className="h-1 bg-gradient-to-r from-green-500 via-orange-500 to-green-500 rounded-full"></div>
         </div>
 
         {/* Form */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 md:p-6 lg:p-8">
+          {/* Back Button and Title */}
+          <div className="flex items-start space-x-3 mb-6">
+            <button
+              onClick={handleBack}
+              className="w-8 h-8 sm:w-9 sm:h-9 bg-gradient-to-br from-green-500 to-green-600 rounded-lg flex items-center justify-center hover:from-green-600 hover:to-green-700 transition-all flex-shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+            </button>
+            <div>
+              <h2 className="text-xl md:text-2xl font-bold text-gray-900 mb-1">Announcement Details</h2>
+              <p className="text-sm text-gray-600">Please fill up the form below to add a new announcement</p>
+            </div>
+          </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">
             {/* Left Column */}
             <div className="space-y-4 md:space-y-6">
@@ -1016,24 +1029,32 @@ const AnnouncementList: React.FC<AnnouncementListProps> = ({ db, user, currentUs
           </div>
         )}
 
-        <div className="space-y-4 md:space-y-6">
-          {/* Go Back Link */}
-          <button
-            onClick={handleBack}
-            className="text-green-600 hover:text-green-700 text-sm font-medium flex items-center space-x-2 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Go Back</span>
-          </button>
+        <div className="space-y-6">
+          {/* Header */}
+          <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-4 sm:p-6 lg:p-8">
+            <div className="flex items-center space-x-3 sm:space-x-4 mb-3 sm:mb-4">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-green-500 to-green-600 rounded-xl flex items-center justify-center">
+                <Bell className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+              </div>
+              <div>
+                <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">Announcement Details</h1>
+                <p className="text-sm sm:text-base text-gray-600">View complete announcement information</p>
+              </div>
+            </div>
+            <div className="h-1 bg-gradient-to-r from-green-500 via-orange-500 to-green-500 rounded-full"></div>
+          </div>
 
           {/* Message Content */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 md:p-6 lg:p-8">
             {/* Message Header */}
             <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between space-y-4 lg:space-y-0 mb-6 md:mb-8">
               <div className="flex items-start space-x-3">
-                <div className="w-8 h-8 bg-yellow-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                  <AlertTriangle className="w-5 h-5 text-yellow-600" />
-                </div>
+                <button
+                  onClick={handleBack}
+                  className="w-8 h-8 sm:w-9 sm:h-9 bg-gradient-to-br from-green-500 to-green-600 rounded-lg flex items-center justify-center hover:from-green-600 hover:to-green-700 transition-all flex-shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                </button>
                 <div>
                   <h2 className="text-xl md:text-2xl font-bold text-gray-900 mb-1">{selectedAnnouncement.title}</h2>
                 </div>

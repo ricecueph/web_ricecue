@@ -648,11 +648,11 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
 
   const getSortIcon = (column: 'farmer' | 'disease' | 'severity' | 'location' | 'date' | 'status') => {
     if (sortColumn !== column) {
-      return <ArrowUpDown className="w-3.5 h-3.5 inline ml-1 opacity-40" />;
+      return <ArrowUpDown className="w-3.5 h-3.5 opacity-40" />;
     }
     return sortDirection === 'asc' 
-      ? <ArrowUp className="w-3.5 h-3.5 inline ml-1" />
-      : <ArrowDown className="w-3.5 h-3.5 inline ml-1" />;
+      ? <ArrowUp className="w-3.5 h-3.5" />
+      : <ArrowDown className="w-3.5 h-3.5" />;
   };
 
   const filterOptions = ['All', 'pending', 'treated', 'archived'];
@@ -1332,7 +1332,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
 
         {/* Table */}
         <div className="overflow-x-auto bg-white shadow-md rounded-2xl">
-          <table className="w-full min-w-[700px] sm:min-w-[1000px] table-fixed text-xs sm:text-sm text-center text-gray-700">
+          <table className="w-full min-w-[1400px] text-xs sm:text-sm text-center text-gray-700">
             <thead className="bg-gray-50 text-gray-500 uppercase">
               <tr>
                 <th className="px-4 py-3 sm:py-4 w-12">
@@ -1349,37 +1349,49 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('disease')}
                 >
-                  Disease {getSortIcon('disease')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Disease {getSortIcon('disease')}
+                  </span>
                 </th>
                 <th
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('severity')}
                 >
-                  Severity {getSortIcon('severity')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Severity {getSortIcon('severity')}
+                  </span>
                 </th>
                 <th
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('location')}
                 >
-                  Location {getSortIcon('location')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Location {getSortIcon('location')}
+                  </span>
                 </th>
                 <th
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('date')}
                 >
-                  Date Scanned {getSortIcon('date')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Date Scanned {getSortIcon('date')}
+                  </span>
                 </th>
                 <th
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('farmer')}
                 >
-                  Farmer {getSortIcon('farmer')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Farmer {getSortIcon('farmer')}
+                  </span>
                 </th>
                 <th
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('status')}
                 >
-                  Status {getSortIcon('status')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Status {getSortIcon('status')}
+                  </span>
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center">Actions</th>
               </tr>

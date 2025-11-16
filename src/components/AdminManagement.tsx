@@ -372,11 +372,11 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
 
   const getSortIcon = (column: 'name' | 'barangay' | 'mobile' | 'email' | 'status') => {
     if (sortColumn !== column) {
-      return <ArrowUpDown className="w-3.5 h-3.5 inline ml-1 opacity-40" />;
+      return <ArrowUpDown className="w-3.5 h-3.5 opacity-40" />;
     }
     return sortDirection === 'asc' 
-      ? <ArrowUp className="w-3.5 h-3.5 inline ml-1" />
-      : <ArrowDown className="w-3.5 h-3.5 inline ml-1" />;
+      ? <ArrowUp className="w-3.5 h-3.5" />
+      : <ArrowDown className="w-3.5 h-3.5" />;
   };
 
   const filteredAdmins = admins.filter((admin) => {
@@ -1031,7 +1031,7 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
 
         {/* Table */}
         <div className="overflow-x-auto bg-white shadow-md rounded-2xl">
-          <table className="w-full min-w-[700px] sm:min-w-[1000px] table-fixed text-xs sm:text-sm text-center text-gray-700">
+          <table className="w-full min-w-[1400px] text-xs sm:text-sm text-center text-gray-700">
             <thead className="bg-gray-50 text-gray-500 uppercase">
               <tr>
                 <th className="px-4 py-3 sm:py-4 w-12">
@@ -1043,22 +1043,32 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                   />
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('name')}>
-                  Name {getSortIcon('name')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Name {getSortIcon('name')}
+                  </span>
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold">
                   Role
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('barangay')}>
-                  Barangay {getSortIcon('barangay')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Barangay {getSortIcon('barangay')}
+                  </span>
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('mobile')}>
-                  Mobile No. {getSortIcon('mobile')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Mobile No. {getSortIcon('mobile')}
+                  </span>
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('email')}>
-                  Email {getSortIcon('email')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Email {getSortIcon('email')}
+                  </span>
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('status')}>
-                  Status {getSortIcon('status')}
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Status {getSortIcon('status')}
+                  </span>
                 </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold">
                   Actions
