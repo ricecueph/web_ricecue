@@ -446,7 +446,10 @@ const Overview: React.FC = () => {
 
         const farmerSnapshot = await getDocs(collection(db, "users"));
         const farmers = farmerSnapshot.docs.map((doc) => doc.data());
-        setActiveFarmers(farmers.filter((f) => f.status === "Active").length);
+        setActiveFarmers(farmers.filter((f) => {
+          const status = (f.status || '').toString().trim().toLowerCase();
+          return status === 'approved' || status === 'active';
+        }).length);
       } catch (err) {
         console.error("Error fetching stats:", err);
       } finally {

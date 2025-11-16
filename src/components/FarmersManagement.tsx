@@ -41,12 +41,6 @@ interface Toast {
   type: 'success' | 'error' | 'info';
 }
 
-const STATUS_MAP = {
-  Active: 'approved',
-  Pending: 'pending',
-  Rejected: 'rejected',
-} as const;
-
 const DISPLAY_STATUS = {
   approved: 'Active',
   pending: 'Pending',
@@ -103,7 +97,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
   const [farmerToDelete, setFarmerToDelete] = useState<Farmer | null>(null);
   const [farmerToUpdate, setFarmerToUpdate] = useState<Farmer | null>(null);
   const [newStatus, setNewStatus] = useState<'approved' | 'pending' | 'rejected'>('pending');
-  const [sortColumn, setSortColumn] = useState<'name' | 'barangay' | 'landSize' | 'mobile' | 'status'>('name');
+  const [sortColumn, setSortColumn] = useState<'name' | 'age' | 'dob' | 'barangay' | 'mobile' | 'status'>('name');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [selectedFarmers, setSelectedFarmers] = useState<string[]>([]);
@@ -293,7 +287,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
     return `${cleanId.slice(0, 2)}-${cleanId.slice(2, 4)}-${cleanId.slice(4, 6)}-${cleanId.slice(6, 9)}-${cleanId.slice(9, 15)}`;
   };
 
-  const handleSort = (column: 'name' | 'farmersId' | 'barangay' | 'mobile' | 'status') => {
+  const handleSort = (column: 'name' | 'age' | 'dob' | 'barangay' | 'mobile' | 'status') => {
     if (sortColumn === column) {
       setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
     } else {
@@ -302,7 +296,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
     }
   };
 
-  const getSortIcon = (column: 'name' | 'farmersId' | 'barangay' | 'mobile' | 'status') => {
+  const getSortIcon = (column: 'name' | 'age' | 'dob' | 'barangay' | 'mobile' | 'status') => {
     if (sortColumn !== column) {
       return <ArrowUpDown className="w-3.5 h-3.5 inline ml-1 opacity-40" />;
     }
@@ -333,6 +327,25 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
         compareA = a.name.toLowerCase();
         compareB = b.name.toLowerCase();
         break;
+      case 'age':
+        compareA = a.age || 0;
+        compareB = b.age || 0;
+        break;
+      case 'dob':
+        // Sort by date of birth
+        const dobA = (a.birthYear && a.birthMonth && a.birthDay) 
+          ? new Date(parseInt(a.birthYear), parseInt(a.birthMonth) - 1, parseInt(a.birthDay)).getTime()
+          : a.birthDate 
+            ? new Date(a.birthDate).getTime()
+            : 0;
+        const dobB = (b.birthYear && b.birthMonth && b.birthDay) 
+          ? new Date(parseInt(b.birthYear), parseInt(b.birthMonth) - 1, parseInt(b.birthDay)).getTime()
+          : b.birthDate 
+            ? new Date(b.birthDate).getTime()
+            : 0;
+        compareA = dobA;
+        compareB = dobB;
+        break;
       case 'barangay':
         compareA = a.address.toLowerCase();
         compareB = b.address.toLowerCase();
@@ -340,13 +353,6 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
       case 'mobile':
         compareA = (a.mobileNumber || '').toLowerCase();
         compareB = (b.mobileNumber || '').toLowerCase();
-        break;
-      case 'landSize':
-        // Extract numeric values from landSize (e.g., "5 ha" -> 5)
-        const sizeA = parseFloat((a.landSize || '0').split(' ')[0]) || 0;
-        const sizeB = parseFloat((b.landSize || '0').split(' ')[0]) || 0;
-        compareA = sizeA;
-        compareB = sizeB;
         break;
       case 'status':
         compareA = a.status.toLowerCase();
@@ -359,11 +365,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
     return 0;
   });
 
-  const statusColor = {
-    Active: 'bg-green-100 text-green-800',
-    Pending: 'bg-orange-100 text-orange-700',
-    Rejected: 'bg-red-100 text-red-700',
-  };
+
 
   // Bulk Selection Functions
   const toggleFarmerSelection = (farmerId: string) => {
@@ -846,7 +848,13 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                 {tab} (
                 {activeTab === tab
                   ? filteredFarmers.length
-                  : farmers.filter((f) => tab === 'All' || f.status === tab).length}
+                  : tab === 'All' 
+                    ? farmers.length 
+                    : tab === 'Active'
+                      ? farmers.filter(f => f.status === 'approved').length
+                      : tab === 'Pending'
+                        ? farmers.filter(f => f.status === 'pending').length
+                        : farmers.filter(f => f.status === 'rejected').length}
                 )
               </button>
             ))}
@@ -979,16 +987,24 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   Name {getSortIcon('name')}
                 </th>
                 <th 
+                  className="px-3 sm:px-4 py-3 sm:py-4 w-24 cursor-pointer hover:bg-gray-100 transition-colors select-none"
+                  onClick={() => handleSort('age')}
+                >
+                  <span className="flex items-center justify-center">
+                    Age {getSortIcon('age')}
+                  </span>
+                </th>
+                <th 
+                  className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
+                  onClick={() => handleSort('dob')}
+                >
+                  Date of Birth {getSortIcon('dob')}
+                </th>
+                <th 
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('barangay')}
                 >
                   Barangay {getSortIcon('barangay')}
-                </th>
-                <th 
-                  className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
-                  onClick={() => handleSort('landSize')}
-                >
-                  Land Size {getSortIcon('landSize')}
                 </th>
                 <th 
                   className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
@@ -1019,13 +1035,20 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                     </div>
                   </td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-left font-semibold text-gray-900">{farmer.name}</td>
+                  <td className="px-3 sm:px-4 py-3 sm:py-4 text-center text-gray-700">{farmer.age || 'N/A'}</td>
+                  <td className="px-4 sm:px-6 py-3 sm:py-4 text-gray-700">
+                    {(farmer.birthDay && farmer.birthMonth && farmer.birthYear) 
+                      ? formatBirthday(farmer.birthDay, farmer.birthMonth, farmer.birthYear)
+                      : farmer.birthDate 
+                        ? formatDate(farmer.birthDate)
+                        : 'N/A'}
+                  </td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-gray-700 break-words">{farmer.address}</td>
-                  <td className="px-4 sm:px-6 py-3 sm:py-4 font-mono text-gray-700">{farmer.landSize || 'N/A'}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 font-mono text-gray-700">{farmer.mobileNumber}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4">
-                  <span className={`px-3 py-1 rounded-full ... ${statusColor[farmer.status]}`}>
-                  {DISPLAY_STATUS[farmer.status]}
-                  </span>
+                    <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusColor[farmer.status]}`}>
+                      {DISPLAY_STATUS[farmer.status]}
+                    </span>
                   </td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-center flex justify-center gap-2">
                     {/* View Button */}
@@ -1059,7 +1082,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
               ))}
               {filteredFarmers.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={7} className="text-center py-8 text-gray-400">
+                  <td colSpan={8} className="text-center py-8 text-gray-400">
                     <div className="flex flex-col items-center">
                       <Users className="w-12 h-12 text-gray-300 mb-2" />
                       <p className="text-lg">No farmers found</p>
@@ -1079,15 +1102,15 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
             <div className="text-xs text-gray-600">Total Farmers</div>
           </div>
           <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
-            <div className="text-xl font-bold text-green-600">{farmers.filter(f => f.status === 'Active').length}</div>
+            <div className="text-xl font-bold text-green-600">{farmers.filter(f => f.status === 'approved').length}</div>
             <div className="text-xs text-gray-600">Active</div>
           </div>
           <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
-            <div className="text-xl font-bold text-orange-600">{farmers.filter(f => f.status === 'Pending').length}</div>
+            <div className="text-xl font-bold text-orange-600">{farmers.filter(f => f.status === 'pending').length}</div>
             <div className="text-xs text-gray-600">Pending</div>
           </div>
           <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
-            <div className="text-xl font-bold text-red-600">{farmers.filter(f => f.status === 'Rejected').length}</div>
+            <div className="text-xl font-bold text-red-600">{farmers.filter(f => f.status === 'rejected').length}</div>
             <div className="text-xs text-gray-600">Rejected</div>
           </div>
         </div>
@@ -1188,7 +1211,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                     </p>
                   )}
                   <span className={`mt-2 inline-block px-2 py-1 rounded-full text-xs font-semibold ${statusColor[selectedFarmer.status]}`}>
-                    {selectedFarmer.status}
+                    {DISPLAY_STATUS[selectedFarmer.status]}
                   </span>
                 </div>
               </div>
@@ -1334,6 +1357,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   <select
                     value={newStatus}
                     onChange={(e) => setNewStatus(e.target.value as 'approved' | 'pending' | 'rejected')}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   >
                     <option value="approved">Active - Can log in</option>
                     <option value="pending">Pending - Awaiting approval</option>

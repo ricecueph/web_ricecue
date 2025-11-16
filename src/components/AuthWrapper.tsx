@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { onAuthStateChanged, User, setPersistence, browserSessionPersistence } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, Firestore } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, Firestore, updateDoc } from 'firebase/firestore';
 import { auth } from '../firebaseauth/myfirebase';
 import Login from './Login';
 import Register from './Register';
+import ForgotPassword from './ForgotPassword';
 import AdminApp from './AdminApp';
 import SuperAdminApp from './SuperAdminApp';
 
@@ -17,6 +18,7 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
   const [accountStatus, setAccountStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showRegisterView, setShowRegisterView] = useState(false);
+  const [showForgotPasswordView, setShowForgotPasswordView] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   useEffect(() => {
@@ -38,30 +40,64 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
       
       if (user) {
         try {
-          const userDocRef = doc(db, "admins", user.uid);
+          // Force reload user to get the latest email verification status from server
+          await user.reload();
+          // Get the refreshed user object
+          const refreshedUser = auth.currentUser;
+          if (!refreshedUser) {
+            setLoading(false);
+            return;
+          }
+          
+          const userDocRef = doc(db, "admins", refreshedUser.uid);
           const userDoc = await getDoc(userDocRef);
           
           if (userDoc.exists()) {
             const userData = userDoc.data();
             const status = userData.accountStatus || userData.status || 'Pending';
             
+            // Update emailVerified status in Firestore if email is verified
+            if (refreshedUser.emailVerified && !userData.emailVerified) {
+              try {
+                await updateDoc(userDocRef, {
+                  emailVerified: true
+                });
+                console.log('Email verification status updated for user:', refreshedUser.uid);
+              } catch (updateError) {
+                console.error('Error updating email verification status:', updateError);
+              }
+            }
+            
             setAccountStatus(status);
             
+            // Handle account status and email verification
             if (status === 'Rejected') {
               await auth.signOut();
               setStatusMessage('Your account has been rejected. Please contact the super administrator for more information.');
               setAuthUser(null);
               setUserRole(null);
               setAccountStatus(null);
-            } else if (status === 'Pending') {
-              await auth.signOut();
-              setStatusMessage('Your account is pending approval. Please wait for super administrator approval before you can access the system.');
-              setAuthUser(null);
-              setUserRole(null);
-              setAccountStatus(null);
             } else if (status === 'Active') {
-              setAuthUser(user);
+              // Allow Active accounts to log in regardless of email verification status
+              // This ensures existing accounts (like super admins) can still access the system
+              setAuthUser(refreshedUser);
               setUserRole(userData.role);
+            } else if (status === 'Pending') {
+              // For Pending accounts, require email verification first
+              if (!refreshedUser.emailVerified) {
+                await auth.signOut();
+                setStatusMessage('Please verify your email address before logging in. Check your inbox for the verification link.');
+                setAuthUser(null);
+                setUserRole(null);
+                setAccountStatus(null);
+              } else {
+                // Email is verified but account is still pending super admin approval
+                await auth.signOut();
+                setStatusMessage('Your email has been verified. Please wait for a Super Admin to approve your account before you can log in.');
+                setAuthUser(null);
+                setUserRole(null);
+                setAccountStatus(null);
+              }
             } else {
               await auth.signOut();
               setStatusMessage('Your account status is under review. Please contact the super administrator.');
@@ -162,10 +198,17 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
     return <Register onBack={() => setShowRegisterView(false)} />;
   }
 
+  if (!authUser && showForgotPasswordView) {
+    return <ForgotPassword onBack={() => setShowForgotPasswordView(false)} />;
+  }
+
   if (!authUser) {
     return (
       <div>
-        <Login onRegister={() => setShowRegisterView(true)} />
+        <Login 
+          onRegister={() => setShowRegisterView(true)}
+          onForgotPassword={() => setShowForgotPasswordView(true)}
+        />
         {statusMessage && (
           <div className="fixed bottom-0 left-0 right-0 bg-orange-500 text-white p-4 text-center z-50 shadow-lg">
             <div className="max-w-2xl mx-auto">

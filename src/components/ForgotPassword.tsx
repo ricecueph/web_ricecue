@@ -1,28 +1,37 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Mail, RefreshCw, Eye, EyeOff } from 'lucide-react';
-import { sendPasswordResetEmail, confirmPasswordReset, verifyPasswordResetCode } from 'firebase/auth';
+import React, { useState, useEffect } from 'react';
+import { ArrowLeft, CheckCircle, XCircle, AlertCircle, X, Mail } from 'lucide-react';
+import { sendPasswordResetEmail } from "firebase/auth";
 import { auth } from '../firebaseauth/myfirebase';
 
 interface ForgotPasswordProps {
   onBack: () => void;
 }
 
-type Step = 'email' | 'code' | 'newPassword' | 'success';
+interface Toast {
+  id: number;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
 
 const ForgotPassword: React.FC<ForgotPasswordProps> = ({ onBack }) => {
-  const [step, setStep] = useState<Step>('email');
   const [email, setEmail] = useState('');
-  const [oobCode, setOobCode] = useState(''); // Firebase OOB (Out of Band) code from email
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState(60);
-  const [canResend, setCanResend] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [emailSent, setEmailSent] = useState(false);
+
+  const showToast = (type: 'success' | 'error' | 'info', message: string) => {
+    const id = Date.now();
+    setToasts(prev => [...prev, { id, type, message }]);
+    
+    setTimeout(() => {
+      setToasts(prev => prev.filter(toast => toast.id !== id));
+    }, 5000);
+  };
+
+  const removeToast = (id: number) => {
+    setToasts(prev => prev.filter(toast => toast.id !== id));
+  };
 
   useEffect(() => {
     const handleScroll = () => {
@@ -35,378 +44,119 @@ const ForgotPassword: React.FC<ForgotPasswordProps> = ({ onBack }) => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (countdown > 0 && !canResend && step === 'code') {
-      timer = setTimeout(() => setCountdown(countdown - 1), 1000);
-    } else if (countdown === 0) {
-      setCanResend(true);
-    }
-    return () => clearTimeout(timer);
-  }, [countdown, canResend, step]);
-
-  const handleSendResetEmail = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
     setLoading(true);
 
     try {
-      await sendPasswordResetEmail(auth, email, {
-        url: `${window.location.origin}/reset-password`,
-        handleCodeInApp: false,
-      });
+      await sendPasswordResetEmail(auth, email);
+      setEmailSent(true);
+      showToast('success', 'Password reset email sent! Please check your inbox');
+      setEmail('');
       
-      setStep('code');
-      setCountdown(60);
-      setCanResend(false);
-    } catch (error: any) {
-      let errorMessage = 'Failed to send reset email';
+      // Auto redirect after 3 seconds
+      setTimeout(() => {
+        onBack();
+      }, 3000);
+    } catch (err: any) {
+      let message = 'An unknown error occurred';
       
-      switch (error.code) {
-        case 'auth/user-not-found':
-          errorMessage = 'No account found with this email address';
+      switch (err.code) {
+        case "auth/user-not-found":
+          message = "No account found with this email address";
           break;
-        case 'auth/invalid-email':
-          errorMessage = 'Please enter a valid email address';
+        case "auth/invalid-email":
+          message = "Please enter a valid email address";
           break;
-        case 'auth/too-many-requests':
-          errorMessage = 'Too many requests. Please try again later';
+        case "auth/too-many-requests":
+          message = "Too many attempts. Please try again later";
+          break;
+        case "auth/network-request-failed":
+          message = "Network error. Please check your connection";
           break;
         default:
-          errorMessage = error.message || 'Failed to send reset email';
+          message = "Failed to send reset email. Please try again";
+          break;
       }
       
-      setError(errorMessage);
-      console.error('Error sending reset email:', error);
+      showToast('error', message);
+      console.error("Error sending reset email:", err);
     } finally {
       setLoading(false);
     }
   };
-
-  const handleVerifyCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
-
-    try {
-      // Verify the OOB code is valid
-      await verifyPasswordResetCode(auth, oobCode);
-      setStep('newPassword');
-    } catch (error: any) {
-      let errorMessage = 'Invalid or expired reset code';
-      
-      switch (error.code) {
-        case 'auth/invalid-action-code':
-          errorMessage = 'Invalid reset code. Please request a new one';
-          break;
-        case 'auth/expired-action-code':
-          errorMessage = 'Reset code has expired. Please request a new one';
-          break;
-        default:
-          errorMessage = error.message || 'Invalid or expired reset code';
-      }
-      
-      setError(errorMessage);
-      console.error('Error verifying code:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-
-    if (newPassword !== confirmPassword) {
-      setError('Passwords do not match');
-      return;
-    }
-
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters long');
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      await confirmPasswordReset(auth, oobCode, newPassword);
-      setStep('success');
-    } catch (error: any) {
-      let errorMessage = 'Failed to reset password';
-      
-      switch (error.code) {
-        case 'auth/invalid-action-code':
-          errorMessage = 'Invalid reset code. Please start over';
-          break;
-        case 'auth/expired-action-code':
-          errorMessage = 'Reset code has expired. Please start over';
-          break;
-        case 'auth/weak-password':
-          errorMessage = 'Password is too weak. Please choose a stronger password';
-          break;
-        default:
-          errorMessage = error.message || 'Failed to reset password';
-      }
-      
-      setError(errorMessage);
-      console.error('Error resetting password:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResendEmail = async () => {
-    setError(null);
-    setLoading(true);
-
-    try {
-      await sendPasswordResetEmail(auth, email, {
-        url: `${window.location.origin}/reset-password`,
-        handleCodeInApp: false,
-      });
-      
-      setCountdown(60);
-      setCanResend(false);
-    } catch (error: any) {
-      setError('Failed to resend reset email');
-      console.error('Error resending email:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const renderEmailStep = () => (
-    <>
-      <h2 className="text-3xl font-bold text-center text-gray-800 mb-2">Reset Password</h2>
-      <p className="text-gray-600 text-center mb-6 text-sm">
-        Enter your email address and we'll send you a reset link
-      </p>
-
-      <form onSubmit={handleSendResetEmail} className="space-y-5">
-        <div>
-          <label className="block text-gray-700 font-medium mb-1 text-sm">Email Address</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-4 py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none"
-            placeholder="Enter your email address"
-            required
-            disabled={loading}
-          />
-        </div>
-
-        <button
-          type="submit"
-          className="w-full py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] disabled:bg-gray-400 text-white font-bold text-lg shadow-md hover:shadow-xl transition-all duration-200 disabled:cursor-not-allowed"
-          disabled={loading}
-        >
-          {loading ? (
-            <div className="flex items-center justify-center">
-              <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
-              Sending...
-            </div>
-          ) : (
-            'Send Reset Link'
-          )}
-        </button>
-
-        <div className="text-center">
-          <button
-            type="button"
-            onClick={onBack}
-            className="text-gray-600 hover:text-gray-800 text-sm font-medium transition-colors duration-200"
-            disabled={loading}
-          >
-            Back to Login
-          </button>
-        </div>
-      </form>
-    </>
-  );
-
-  const renderCodeStep = () => (
-    <>
-      <div className="text-center mb-6">
-        {/* <div className="mx-auto w-16 h-16 bg-[#FDA800] rounded-full flex items-center justify-center mb-4">
-          <Mail className="w-8 h-8 text-white" />
-        </div> */}
-        <h2 className="text-3xl font-bold text-gray-800 mb-2">Check Your Email</h2>
-        <p className="text-gray-600 text-sm">
-          We've sent a reset link to<br />
-          <span className="font-semibold text-gray-800">{email}</span>
-        </p>
-      </div>
-
-      <div className="space-y-4">
-        {/* <div className="bg-gray-50 rounded-xl p-4">
-          <h3 className="font-semibold text-gray-800 mb-2 text-sm">Instructions:</h3>
-          <ol className="text-sm text-gray-600 space-y-1">
-            <li>1. Check your email inbox</li>
-            <li>2. Click the reset link in the email</li>
-            <li>3. Copy the reset code from the email</li>
-            <li>4. Paste it below and continue</li>
-          </ol>
-        </div> */}
-
-        <form onSubmit={handleVerifyCode} className="space-y-4">
-          <div>
-            <label className="block text-gray-700 font-medium mb-1 text-sm">Reset Code</label>
-            <input
-              type="text"
-              value={oobCode}
-              onChange={(e) => setOobCode(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none"
-              placeholder="Enter reset code from email"
-              required
-              disabled={loading}
-            />
-          </div>
-
-          <button
-            type="submit"
-            className="w-full py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] disabled:bg-gray-400 text-white font-bold text-lg shadow-md hover:shadow-xl transition-all duration-200 disabled:cursor-not-allowed"
-            disabled={loading || !oobCode.trim()}
-          >
-            {loading ? (
-              <div className="flex items-center justify-center">
-                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
-                Verifying...
-              </div>
-            ) : (
-              'Verify Code'
-            )}
-          </button>
-        </form>
-
-        <div className="text-center">
-          {canResend ? (
-            <button
-              type="button"
-              onClick={handleResendEmail}
-              className="flex items-center justify-center mx-auto text-[#FDA800] hover:text-[#e69500] text-sm font-medium transition-colors duration-200 disabled:text-gray-400"
-              disabled={loading}
-            >
-              <RefreshCw size={16} className="mr-1" />
-              {loading ? 'Resending...' : 'Resend Email'}
-            </button>
-          ) : (
-            <p className="text-gray-500 text-sm">
-              Resend email in <span className="font-semibold text-gray-700">{countdown}s</span>
-            </p>
-          )}
-        </div>
-      </div>
-    </>
-  );
-
-  const renderNewPasswordStep = () => (
-    <>
-      <h2 className="text-3xl font-bold text-center text-gray-800 mb-2">Set New Password</h2>
-      <p className="text-gray-600 text-center mb-6 text-sm">
-        Enter your new password below
-      </p>
-
-      <form onSubmit={handleResetPassword} className="space-y-5">
-        <div className="relative">
-          <label className="block text-gray-700 font-medium mb-1 text-sm">New Password</label>
-          <input
-            type={showPassword ? 'text' : 'password'}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            className="w-full px-4 py-3 pr-10 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none"
-            placeholder="Enter new password"
-            required
-            disabled={loading}
-            minLength={6}
-          />
-          <button
-            type="button"
-            onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 top-9 text-gray-400 hover:text-gray-600"
-            disabled={loading}
-          >
-            {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-          </button>
-        </div>
-
-        <div className="relative">
-          <label className="block text-gray-700 font-medium mb-1 text-sm">Confirm New Password</label>
-          <input
-            type={showConfirmPassword ? 'text' : 'password'}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            className="w-full px-4 py-3 pr-10 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none"
-            placeholder="Confirm new password"
-            required
-            disabled={loading}
-            minLength={6}
-          />
-          <button
-            type="button"
-            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-            className="absolute right-3 top-9 text-gray-400 hover:text-gray-600"
-            disabled={loading}
-          >
-            {showConfirmPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-          </button>
-        </div>
-
-        <button
-          type="submit"
-          className="w-full py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] disabled:bg-gray-400 text-white font-bold text-lg shadow-md hover:shadow-xl transition-all duration-200 disabled:cursor-not-allowed"
-          disabled={loading}
-        >
-          {loading ? (
-            <div className="flex items-center justify-center">
-              <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
-              Updating...
-            </div>
-          ) : (
-            'Update Password'
-          )}
-        </button>
-      </form>
-    </>
-  );
-
-  const renderSuccessStep = () => (
-    <div className="text-center">
-      <div className="mx-auto w-16 h-16 bg-green-500 rounded-full flex items-center justify-center mb-4">
-        <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-        </svg>
-      </div>
-      <h2 className="text-3xl font-bold text-gray-800 mb-2">Password Reset Successfully</h2>
-      <p className="text-gray-600 text-sm mb-6">
-        Your password has been updated. You can now log in with your new password.
-      </p>
-    </div>
-  );
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-700 to-lime-600 overflow-x-hidden">
+      {/* Toast Container */}
+      <div className="fixed top-4 right-4 left-4 sm:left-auto sm:right-4 z-[60] flex flex-col gap-2 max-w-md">
+        {toasts.map(toast => (
+          <div
+            key={toast.id}
+            className={`flex items-start gap-3 p-4 rounded-lg shadow-lg border animate-slide-in ${
+              toast.type === 'success'
+                ? 'bg-green-50 border-green-200'
+                : toast.type === 'error'
+                ? 'bg-red-50 border-red-200'
+                : 'bg-blue-50 border-blue-200'
+            }`}
+          >
+            {toast.type === 'success' && (
+              <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+            )}
+            {toast.type === 'error' && (
+              <XCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+            )}
+            {toast.type === 'info' && (
+              <AlertCircle className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+            )}
+            <p
+              className={`flex-1 text-sm ${
+                toast.type === 'success'
+                  ? 'text-green-800'
+                  : toast.type === 'error'
+                  ? 'text-red-800'
+                  : 'text-blue-800'
+              }`}
+            >
+              {toast.message}
+            </p>
+            <button
+              onClick={() => removeToast(toast.id)}
+              className={`flex-shrink-0 ${
+                toast.type === 'success'
+                  ? 'text-green-600 hover:text-green-800'
+                  : toast.type === 'error'
+                  ? 'text-red-600 hover:text-red-800'
+                  : 'text-blue-600 hover:text-blue-800'
+              }`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        ))}
+      </div>
+
       <div className="grid lg:grid-cols-2 min-h-screen">
         {/* Left Panel */}
-        <div className="bg-white flex flex-col justify-center items-center p-10 sticky top-0 z-10">
+        <div className="bg-white flex flex-col justify-center items-center p-6 sm:p-10 lg:sticky lg:top-0 z-10">
           <img
             src="/ricecue_logo.png"
             alt="RiceCue Logo"
-            className={`object-contain mb-4 transition-all duration-300 ease-in-out ${
-              scrolled ? 'w-28 h-28' : 'w-60 h-60'
+            className={`object-contain mb-3 sm:mb-4 transition-all duration-300 ease-in-out ${
+              scrolled ? 'w-20 h-20 sm:w-28 sm:h-28' : 'w-32 h-32 sm:w-48 sm:h-48 lg:w-60 lg:h-60'
             }`}
           />
           <h1
-            className={`font-extrabold text-[#fda800] mb-2 tracking-tight transition-all duration-300 ease-in-out ${
-              scrolled ? 'text-2xl' : 'text-5xl'
+            className={`font-extrabold text-[#fda800] mb-2 tracking-tight transition-all duration-300 ease-in-out text-center ${
+              scrolled ? 'text-xl sm:text-2xl' : 'text-3xl sm:text-4xl lg:text-5xl'
             }`}
           >
             RiceCue
           </h1>
           <p
-            className={`text-gray-600 text-center leading-relaxed transition-all duration-300 ease-in-out ${
-              scrolled ? 'text-sm max-w-xs' : 'text-lg max-w-md'
+            className={`text-gray-600 text-center leading-relaxed transition-all duration-300 ease-in-out px-4 ${
+              scrolled ? 'text-xs sm:text-sm max-w-xs' : 'text-sm sm:text-base lg:text-lg max-w-sm lg:max-w-md'
             }`}
           >
             Rice Leaf Disease Detection and Treatment Recommendation System
@@ -414,55 +164,103 @@ const ForgotPassword: React.FC<ForgotPasswordProps> = ({ onBack }) => {
         </div>
 
         {/* Right Panel */}
-        <div className="relative flex items-center justify-center p-8 bg-gradient-to-br from-green-700 to-lime-600">
-          <div className="z-10 w-full max-w-md bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl p-8">
-            <div className="flex justify-center mb-6">
-              <img
-                src="/cao.jpg"
-                alt="CAO Logo"
-                className="w-16 h-16 object-cover rounded-full border-4 border-[#FDA800] shadow-lg"
-              />
+        <div className="relative flex items-center justify-center p-4 sm:p-6 lg:p-8 bg-gradient-to-br from-green-700 to-lime-600">
+          <div className="z-10 w-full max-w-md bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl p-6 sm:p-8">
+
+            <div className="flex justify-center mb-4 sm:mb-6">
+              <div className="w-16 h-16 sm:w-20 sm:h-20 bg-gradient-to-br from-lime-400 to-green-600 rounded-full flex items-center justify-center shadow-lg">
+                <Mail className="w-8 h-8 sm:w-10 sm:h-10 text-white" />
+              </div>
             </div>
 
-            {/* Back button (only show if not on success step) */}
-            {/* {step !== 'success' && (
-              <button
-                onClick={onBack}
-                className="flex items-center text-gray-600 hover:text-gray-800 mb-4 transition-colors duration-200"
-                disabled={loading}
-              >
-                <ArrowLeft size={20} className="mr-2" />
-                <span className="text-sm font-medium">Back to Login</span>
-              </button>
-            )} */}
+            <h2 className="text-2xl sm:text-3xl font-bold text-center text-gray-800 mb-2 sm:mb-3">
+              Forgot Password?
+            </h2>
+            <p className="text-center text-gray-600 text-sm sm:text-base mb-6 sm:mb-8 px-2">
+              No worries! Enter your email address and we'll send you a link to reset your password.
+            </p>
 
-            {/* Error message */}
-            {error && (
-              <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded-xl">
-                {error}
+            {emailSent ? (
+              <div className="text-center py-6">
+                <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <CheckCircle className="w-10 h-10 text-green-600" />
+                </div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">Email Sent!</h3>
+                <p className="text-gray-600 text-sm mb-4">
+                  Check your inbox for password reset instructions.
+                </p>
+                <p className="text-xs text-gray-500">
+                  Redirecting to login...
+                </p>
               </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-5">
+                <div>
+                  <label className="block text-gray-700 font-medium mb-1 text-xs sm:text-sm">
+                    Email Address
+                  </label>
+                  <input
+                    type="email"
+                    placeholder="Enter your email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-gray-50 border border-gray-300 focus:ring-4 focus:ring-lime-300 focus:outline-none text-sm sm:text-base"
+                    required
+                    disabled={loading}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 sm:py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] disabled:bg-gray-400 text-white font-bold text-base sm:text-lg shadow-md hover:shadow-xl transition-transform duration-200 disabled:cursor-not-allowed"
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <span className="flex items-center justify-center gap-2">
+                      <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                      </svg>
+                      Sending...
+                    </span>
+                  ) : (
+                    'Send Reset Link'
+                  )}
+                </button>
+              </form>
             )}
 
-            {/* Render current step */}
-            {step === 'email' && renderEmailStep()}
-            {step === 'code' && renderCodeStep()}
-            {step === 'newPassword' && renderNewPasswordStep()}
-            {step === 'success' && renderSuccessStep()}
-
-            {/* Back to Login button - only show at bottom for success step */}
-            {step === 'success' && (
-              <div className="mt-6">
+            <div className="mt-4 pt-6 ">
+              <p className="text-center text-xs sm:text-sm text-gray-600">
+                Remember your password?{' '}
                 <button
                   onClick={onBack}
-                  className="w-full py-3 rounded-xl bg-[#FDA800] hover:bg-[#e69500] text-white font-bold text-lg shadow-md hover:shadow-xl transition-all duration-200"
+                  className="text-[#FDA800] hover:text-[#e69500] font-semibold"
+                  disabled={loading}
                 >
-                  Back to Login
+                  Login here
                 </button>
-              </div>
-            )}
+              </p>
+            </div>
           </div>
         </div>
       </div>
+
+      <style>{`
+        @keyframes slide-in {
+          from {
+            transform: translateX(100%);
+            opacity: 0;
+          }
+          to {
+            transform: translateX(0);
+            opacity: 1;
+          }
+        }
+        .animate-slide-in {
+          animation: slide-in 0.3s ease-out;
+        }
+      `}</style>
     </div>
   );
 };

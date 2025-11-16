@@ -6,6 +6,7 @@ import { auth, db } from '../firebaseauth/myfirebase';
 
 interface LoginProps {
   onRegister: () => void;
+  onForgotPassword: () => void;
 }
 
 interface Toast {
@@ -14,7 +15,7 @@ interface Toast {
   message: string;
 }
 
-const Login: React.FC<LoginProps> = ({ onRegister }) => {
+const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'admin' | 'super_admin'>('admin');
@@ -24,7 +25,7 @@ const Login: React.FC<LoginProps> = ({ onRegister }) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const handleForgotPassword = () => {
-    showToast('info', 'Please contact a Super Admin to reset your password');
+    onForgotPassword();
   };
   
   const showToast = (type: 'success' | 'error' | 'info', message: string) => {
@@ -58,26 +59,34 @@ const Login: React.FC<LoginProps> = ({ onRegister }) => {
 
     try {
       const userCredential = await signInWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
+      let user = userCredential.user;
+
+      // Reload user to get the latest email verification status
+      await user.reload();
+      user = auth.currentUser!;
 
       const userDocRef = doc(db, "admins", user.uid);
       const userDoc = await getDoc(userDocRef);
 
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        const userRole = userData.role;
         
-        if (userData.role === role) {
-          // Show success toast
-          showToast('success', 'Login successful! Welcome back to RiceCue');
+        // Validate that the selected role matches the user's actual role
+        if (userRole === role) {
+          const roleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
+          showToast('success', `Login successful! Welcome back, ${roleDisplay}`);
           
           // Keep loading state for a bit to show the toast
           setTimeout(() => {
             setLoading(false);
-            // Your parent component should handle the actual navigation
-            // based on Firebase auth state changes
+            // AuthWrapper will handle the actual navigation based on the user's role
           }, 1500);
         } else {
-          showToast('error', `You do not have permission to log in as a '${role}'`);
+          // User selected wrong role
+          const actualRoleDisplay = userRole === 'super_admin' ? 'Super Admin' : 'Admin';
+          const selectedRoleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
+          showToast('error', `Access denied. Your account is registered as ${actualRoleDisplay}, but you selected ${selectedRoleDisplay}`);
           await auth.signOut();
           setLoading(false);
         }
@@ -220,6 +229,7 @@ const Login: React.FC<LoginProps> = ({ onRegister }) => {
                         ? 'bg-[#FDA800] text-white shadow'
                         : 'text-gray-700 hover:text-[#FDA800] hover:bg-white/70'
                     }`}
+                    disabled={loading}
                   >
                     {r === 'admin' ? 'Admin' : 'Super Admin'}
                   </button>
@@ -293,7 +303,7 @@ const Login: React.FC<LoginProps> = ({ onRegister }) => {
               </button>
             </form>
 
-            <div className="text-center mt-4 sm:mt-6">
+            <div className="text-center mt-4 sm:mt-6 ">
               <p className="text-xs sm:text-sm text-gray-700">
                 Don't have an account?{' '}
                 <button

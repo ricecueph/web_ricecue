@@ -1057,10 +1057,6 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('email')}>
                   Email {getSortIcon('email')}
                 </th>
-                {/* NEW Password Column */}
-                <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold">
-                  Password
-                </th>
                 <th className="px-4 sm:px-6 py-3 sm:py-4 text-center font-semibold cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('status')}>
                   Status {getSortIcon('status')}
                 </th>
@@ -1114,23 +1110,6 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                       {admin.email}
                     </a>
                   </td>
-
-                  {/* NEW: Password Cell */}
-                  <td className="px-4 sm:px-6 py-3 sm:py-4">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-gray-700 text-sm">
-                        {admin.password || '••••••••'}
-                      </span>
-                      <button
-                        onClick={() => handleChangePassword(admin)}
-                        className="text-blue-600 hover:text-blue-800 transition-colors p-1 hover:bg-blue-50 rounded"
-                        title="Change password"
-                      >
-                        <Key className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-
                   <td className="px-4 sm:px-6 py-3 sm:py-4">
                     <span
                       className={`px-3 py-1 rounded-full text-xs font-semibold ${statusColor[admin.status]}`}
@@ -1167,7 +1146,7 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
               ))}
               {filteredAdmins.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={9} className="py-8 text-gray-400">
+                  <td colSpan={8} className="py-8 text-gray-400">
                     <div className="flex flex-col items-center justify-center text-center h-full">
                       <UserCog className="w-12 h-12 text-gray-300 mb-2" />
                       <p className="text-lg">No administrators found</p>

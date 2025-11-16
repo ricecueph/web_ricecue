@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, CheckCircle, XCircle, AlertCircle, X, ArrowLeft, ArrowRight } from 'lucide-react';
-import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
+import { createUserWithEmailAndPassword, signOut, sendEmailVerification } from 'firebase/auth';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
 import { auth, db } from '../firebaseauth/myfirebase';
 
@@ -191,6 +191,27 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
       const userCredential = await createUserWithEmailAndPassword(auth, formData.email, formData.password);
       const user = userCredential.user;
 
+      // Send email verification
+      console.log('Attempting to send verification email to:', formData.email);
+      console.log('Current user:', user);
+      console.log('User email verified status:', user.emailVerified);
+      
+      try {
+        // Try without actionCodeSettings first
+        await sendEmailVerification(user);
+        console.log('✅ Verification email sent successfully to:', formData.email);
+        showToast('success', 'Verification email sent! Check your inbox (and spam folder).');
+      } catch (emailError: any) {
+        console.error('❌ Error sending verification email:', emailError);
+        console.error('Error code:', emailError?.code);
+        console.error('Error message:', emailError?.message);
+        console.error('Full error object:', JSON.stringify(emailError, null, 2));
+        
+        // Show detailed error to user
+        const errorCode = emailError?.code || 'no-code';
+        showToast('error', `Failed to send verification email. Error: ${errorCode}. Check console for details.`);
+      }
+
       const age = calculateAge(day, month, year);
       const fullName = `${formData.firstName} ${formData.middleInitial} ${formData.lastName} ${formData.suffix}`.replace(/\s+/g, ' ').trim();
       const fullAddress = `${formData.street}, ${formData.barangay}, ${formData.municipality}, ${formData.province}`;
@@ -218,16 +239,17 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
         suffix: formData.suffix,
         termsAccepted: termsAccepted,
         email: formData.email,
-        role: 'admin'
+        role: 'admin',
+        emailVerified: false
       });
       
       await signOut(auth);
 
-      showToast('success', 'Registration successful! Your account is pending approval. Please wait for a super administrator to approve your account before you can sign in');
+      showToast('success', 'Registration successful! Please verify your email, then wait for Super Admin approval before logging in.');
       
       setTimeout(() => {
         onBack();
-      }, 3000);
+      }, 5000);
 
     } catch (error: any) {
       let message = 'Registration failed. Please try again';
@@ -504,7 +526,7 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
             {currentStep === 1 && (
               <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs sm:text-sm">
                 <p className="text-blue-800">
-                  <strong>Note:</strong> Your account will be pending approval after registration.
+                  <strong>Note:</strong> After registration, verify your email and wait for Super Admin approval.
                 </p>
               </div>
             )}
