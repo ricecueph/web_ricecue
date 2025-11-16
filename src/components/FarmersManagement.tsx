@@ -97,7 +97,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
   const [farmerToDelete, setFarmerToDelete] = useState<Farmer | null>(null);
   const [farmerToUpdate, setFarmerToUpdate] = useState<Farmer | null>(null);
   const [newStatus, setNewStatus] = useState<'approved' | 'pending' | 'rejected'>('pending');
-  const [sortColumn, setSortColumn] = useState<'name' | 'age' | 'dob' | 'barangay' | 'mobile' | 'status'>('name');
+  const [sortColumn, setSortColumn] = useState<'name' | 'age' | 'barangay' | 'mobile' | 'status'>('name');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [selectedFarmers, setSelectedFarmers] = useState<string[]>([]);
@@ -287,7 +287,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
     return `${cleanId.slice(0, 2)}-${cleanId.slice(2, 4)}-${cleanId.slice(4, 6)}-${cleanId.slice(6, 9)}-${cleanId.slice(9, 15)}`;
   };
 
-  const handleSort = (column: 'name' | 'age' | 'dob' | 'barangay' | 'mobile' | 'status') => {
+  const handleSort = (column: 'name' | 'age' | 'barangay' | 'mobile' | 'status') => {
     if (sortColumn === column) {
       setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
     } else {
@@ -296,7 +296,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
     }
   };
 
-  const getSortIcon = (column: 'name' | 'age' | 'dob' | 'barangay' | 'mobile' | 'status') => {
+  const getSortIcon = (column: 'name' | 'age' | 'barangay' | 'mobile' | 'status') => {
     if (sortColumn !== column) {
       return <ArrowUpDown className="w-3.5 h-3.5 opacity-40" />;
     }
@@ -330,21 +330,6 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
       case 'age':
         compareA = a.age || 0;
         compareB = b.age || 0;
-        break;
-      case 'dob':
-        // Sort by date of birth
-        const dobA = (a.birthYear && a.birthMonth && a.birthDay) 
-          ? new Date(parseInt(a.birthYear), parseInt(a.birthMonth) - 1, parseInt(a.birthDay)).getTime()
-          : a.birthDate 
-            ? new Date(a.birthDate).getTime()
-            : 0;
-        const dobB = (b.birthYear && b.birthMonth && b.birthDay) 
-          ? new Date(parseInt(b.birthYear), parseInt(b.birthMonth) - 1, parseInt(b.birthDay)).getTime()
-          : b.birthDate 
-            ? new Date(b.birthDate).getTime()
-            : 0;
-        compareA = dobA;
-        compareB = dobB;
         break;
       case 'barangay':
         compareA = a.address.toLowerCase();
@@ -967,7 +952,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
 
         {/* Table */}
         <div className="overflow-x-auto bg-white shadow-md rounded-2xl">
-          <table className="w-full min-w-[1400px] text-xs sm:text-sm text-center text-gray-700">
+          <table className="w-full min-w-[1300px] text-xs sm:text-sm text-center text-gray-700">
             <thead className="bg-gray-50 text-gray-500 uppercase">
               <tr>
                 <th className="px-4 py-3 sm:py-4 w-12">
@@ -989,19 +974,16 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   </span>
                 </th>
                 <th 
-                  className="px-3 sm:px-4 py-3 sm:py-4 w-24 cursor-pointer hover:bg-gray-100 transition-colors select-none"
+                  className="px-3 sm:px-4 py-3 sm:py-4 w-20 cursor-pointer hover:bg-gray-100 transition-colors select-none"
                   onClick={() => handleSort('age')}
                 >
                   <span className="flex items-center justify-center gap-1">
                     Age {getSortIcon('age')}
                   </span>
                 </th>
-                <th 
-                  className="px-4 sm:px-6 py-3 sm:py-4 cursor-pointer hover:bg-gray-100 transition-colors select-none"
-                  onClick={() => handleSort('dob')}
-                >
+                <th className="px-4 sm:px-6 py-3 sm:py-4">
                   <span className="inline-flex items-center justify-center gap-1">
-                    Date of Birth {getSortIcon('dob')}
+                    Farm Details
                   </span>
                 </th>
                 <th 
@@ -1047,11 +1029,18 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-left font-semibold text-gray-900">{farmer.name}</td>
                   <td className="px-3 sm:px-4 py-3 sm:py-4 text-center text-gray-700">{farmer.age || 'N/A'}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-gray-700">
-                    {(farmer.birthDay && farmer.birthMonth && farmer.birthYear) 
-                      ? formatBirthday(farmer.birthDay, farmer.birthMonth, farmer.birthYear)
-                      : farmer.birthDate 
-                        ? formatDate(farmer.birthDate)
-                        : 'N/A'}
+                    <div className="flex items-center justify-center gap-2">
+                      {farmer.landSize && (
+                        <span>{farmer.landSize} ha</span>
+                      )}
+                      {farmer.landSize && farmer.numberOfFields && (
+                        <span className="text-gray-400">•</span>
+                      )}
+                      {farmer.numberOfFields && (
+                        <span>{farmer.numberOfFields} {farmer.numberOfFields === '1' ? 'field' : 'fields'}</span>
+                      )}
+                      {!farmer.landSize && !farmer.numberOfFields && 'N/A'}
+                    </div>
                   </td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-gray-700 break-words">{farmer.address}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 font-mono text-gray-700">{farmer.mobileNumber}</td>

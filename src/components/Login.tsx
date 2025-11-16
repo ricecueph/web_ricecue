@@ -180,28 +180,22 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
 
       <div className="grid lg:grid-cols-2 min-h-screen">
         {/* Left Panel */}
-        <div className="bg-white flex flex-col justify-center items-center p-6 sm:p-10 lg:sticky lg:top-0 z-10">
-          <img
-            src="/ricecue_logo.png"
-            alt="RiceCue Logo"
-            className={`object-contain mb-3 sm:mb-4 transition-all duration-300 ease-in-out ${
-              scrolled ? 'w-20 h-20 sm:w-28 sm:h-28' : 'w-32 h-32 sm:w-48 sm:h-48 lg:w-60 lg:h-60'
-            }`}
-          />
-          <h1
-            className={`font-extrabold text-[#fda800] mb-2 tracking-tight transition-all duration-300 ease-in-out text-center ${
-              scrolled ? 'text-xl sm:text-2xl' : 'text-3xl sm:text-4xl lg:text-5xl'
-            }`}
-          >
-            RiceCue
-          </h1>
-          <p
-            className={`text-gray-600 text-center leading-relaxed transition-all duration-300 ease-in-out px-4 ${
-              scrolled ? 'text-xs sm:text-sm max-w-xs' : 'text-sm sm:text-base lg:text-lg max-w-sm lg:max-w-md'
-            }`}
-          >
-            Rice Leaf Disease Detection and Treatment Recommendation System
-          </p>
+        <div className="bg-white flex justify-center items-center py-6 px-4 sm:py-8 sm:px-6 lg:p-10 lg:sticky lg:top-0 lg:h-screen z-10">
+          <div className="flex flex-row lg:flex-col items-center gap-3 sm:gap-4 lg:gap-0">
+            <img
+              src="/ricecue_logo.png"
+              alt="RiceCue Logo"
+              className="object-contain w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 lg:w-60 lg:h-60 lg:mb-4 flex-shrink-0"
+            />
+            <div className="flex flex-col items-start lg:items-center">
+              <h1 className="font-extrabold text-[#fda800] mb-1 lg:mb-2 tracking-tight text-left lg:text-center text-xl sm:text-2xl md:text-3xl lg:text-5xl">
+                RiceCue
+              </h1>
+              <p className="text-gray-600 text-left lg:text-center leading-relaxed text-[10px] sm:text-xs md:text-sm lg:text-lg max-w-[200px] sm:max-w-xs lg:max-w-md">
+                Rice Leaf Disease Detection and Treatment Recommendation System
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Right Panel */}
@@ -303,7 +297,7 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
               </button>
             </form>
 
-            <div className="text-center mt-4 sm:mt-6 ">
+            <div className="text-center mt-4 sm:mt-6">
               <p className="text-xs sm:text-sm text-gray-700">
                 Don't have an account?{' '}
                 <button

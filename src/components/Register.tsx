@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, CheckCircle, XCircle, AlertCircle, X, ArrowLeft, ArrowRight } from 'lucide-react';
 import { createUserWithEmailAndPassword, signOut, sendEmailVerification } from 'firebase/auth';
-import { doc, setDoc, Timestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, Timestamp } from 'firebase/firestore';
 import { auth, db } from '../firebaseauth/myfirebase';
 
 interface RegisterProps {
@@ -216,7 +216,11 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
       const fullName = `${formData.firstName} ${formData.middleInitial} ${formData.lastName} ${formData.suffix}`.replace(/\s+/g, ' ').trim();
       const fullAddress = `${formData.street}, ${formData.barangay}, ${formData.municipality}, ${formData.province}`;
 
-      await setDoc(doc(db, "admins", user.uid), {
+      console.log('📝 Attempting to write user data to Firestore...');
+      console.log('User UID:', user.uid);
+      console.log('Database instance:', db ? 'Available' : 'NOT AVAILABLE');
+      
+      const userData = {
         accountStatus: "Pending",
         status: "Pending",
         age: age,
@@ -240,10 +244,45 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
         termsAccepted: termsAccepted,
         email: formData.email,
         role: 'admin',
-        emailVerified: false
-      });
+        emailVerified: false,
+        createdAt: Timestamp.now()
+      };
+
+      console.log('User data to be saved:', userData);
+
+      try {
+        await setDoc(doc(db, "admins", user.uid), userData);
+        console.log('✅ User data successfully written to Firestore!');
+        console.log('Document path: admins/' + user.uid);
+        
+        // Verify the write by reading it back
+        const verifyDoc = await getDoc(doc(db, "admins", user.uid));
+        if (verifyDoc.exists()) {
+          console.log('✅ VERIFIED: Document exists in Firestore');
+          console.log('Verified data:', verifyDoc.data());
+        } else {
+          console.error('❌ WARNING: Document was written but cannot be read back!');
+          throw new Error('Data verification failed');
+        }
+      } catch (firestoreError: any) {
+        console.error('❌ CRITICAL: Failed to write to Firestore!');
+        console.error('Firestore error code:', firestoreError?.code);
+        console.error('Firestore error message:', firestoreError?.message);
+        console.error('Full Firestore error:', firestoreError);
+        
+        // Delete the auth user since Firestore write failed
+        try {
+          await user.delete();
+          console.log('Deleted auth user due to Firestore failure');
+        } catch (deleteError) {
+          console.error('Failed to delete auth user:', deleteError);
+        }
+        
+        throw new Error('Failed to save user profile. Please try again or contact support.');
+      }
       
       await signOut(auth);
+      console.log('✅ User signed out successfully');
 
       showToast('success', 'Registration successful! Please verify your email, then wait for Super Admin approval before logging in.');
       
@@ -465,28 +504,22 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
 
       <div className="grid lg:grid-cols-2 min-h-screen">
         {/* Left Panel */}
-        <div className="bg-white flex flex-col justify-center items-center p-6 sm:p-10 lg:sticky lg:top-0 z-10">
-          <img
-            src="/ricecue_logo.png"
-            alt="RiceCue Logo"
-            className={`object-contain mb-3 sm:mb-4 transition-all duration-300 ease-in-out ${
-              scrolled ? 'w-20 h-20 sm:w-28 sm:h-28' : 'w-32 h-32 sm:w-48 sm:h-48 lg:w-60 lg:h-60'
-            }`}
-          />
-          <h1
-            className={`font-extrabold text-[#fda800] mb-2 tracking-tight transition-all duration-300 ease-in-out text-center ${
-              scrolled ? 'text-xl sm:text-2xl' : 'text-3xl sm:text-4xl lg:text-5xl'
-            }`}
-          >
-            RiceCue
-          </h1>
-          <p
-            className={`text-gray-600 text-center leading-relaxed transition-all duration-300 ease-in-out px-4 ${
-              scrolled ? 'text-xs sm:text-sm max-w-xs' : 'text-sm sm:text-base lg:text-lg max-w-sm lg:max-w-md'
-            }`}
-          >
-            Rice Leaf Disease Detection and Treatment Recommendation System
-          </p>
+        <div className="bg-white flex justify-center items-center py-6 px-4 sm:py-8 sm:px-6 lg:p-10 lg:sticky lg:top-0 lg:h-screen z-10">
+          <div className="flex flex-row lg:flex-col items-center gap-3 sm:gap-4 lg:gap-0">
+            <img
+              src="/ricecue_logo.png"
+              alt="RiceCue Logo"
+              className="object-contain w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 lg:w-60 lg:h-60 lg:mb-4 flex-shrink-0"
+            />
+            <div className="flex flex-col items-start lg:items-center">
+              <h1 className="font-extrabold text-[#fda800] mb-1 lg:mb-2 tracking-tight text-left lg:text-center text-xl sm:text-2xl md:text-3xl lg:text-5xl">
+                RiceCue
+              </h1>
+              <p className="text-gray-600 text-left lg:text-center leading-relaxed text-[10px] sm:text-xs md:text-sm lg:text-lg max-w-[200px] sm:max-w-xs lg:max-w-md">
+                Rice Leaf Disease Detection and Treatment Recommendation System
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Right Panel */}
