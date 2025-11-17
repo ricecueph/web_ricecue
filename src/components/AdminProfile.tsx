@@ -19,7 +19,7 @@ interface Toast {
   type: 'success' | 'error' | 'info';
 }
 
-type ActiveView = 'profile' | 'editProfile';
+type ActiveView = 'profile' | 'editProfile' | 'changePassword';
 
 // Helper function to log admin activities
 const logAdminActivity = async (
@@ -76,6 +76,16 @@ const AdminProfile: React.FC<AdminProfileProps> = ({ user, db, auth, onLogout, o
     birthMonth: '',
     birthYear: ''
   });
+
+  const [passwordData, setPasswordData] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: ''
+  });
+
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   // Toast notification function
   const showToast = (message: string, type: 'success' | 'error' | 'info') => {
@@ -204,6 +214,74 @@ const AdminProfile: React.FC<AdminProfileProps> = ({ user, db, auth, onLogout, o
       birthYear: userData.birthYear || ''
     });
     setActiveView('editProfile');
+  };
+
+  const handleChangePassword = async () => {
+    if (!passwordData.currentPassword || !passwordData.newPassword || !passwordData.confirmPassword) {
+      showToast('Please fill in all password fields', 'error');
+      return;
+    }
+
+    if (passwordData.newPassword.length < 6) {
+      showToast('New password must be at least 6 characters', 'error');
+      return;
+    }
+
+    if (passwordData.newPassword !== passwordData.confirmPassword) {
+      showToast('New passwords do not match', 'error');
+      return;
+    }
+
+    setIsSaving(true);
+
+    try {
+      const currentUser = firebaseAuth.currentUser;
+      
+      if (!currentUser || !currentUser.email) {
+        throw new Error('No authenticated user found');
+      }
+
+      // Re-authenticate the user
+      const credential = EmailAuthProvider.credential(
+        currentUser.email,
+        passwordData.currentPassword
+      );
+      
+      await reauthenticateWithCredential(currentUser, credential);
+
+      // Update password
+      await updatePassword(currentUser, passwordData.newPassword);
+
+      // Log activity
+      await logAdminActivity(
+        db,
+        currentUser.uid,
+        'Password changed',
+        { timestamp: new Date().toISOString() }
+      );
+
+      showToast('Password changed successfully!', 'success');
+      setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setActiveView('profile');
+    } catch (error: any) {
+      console.error('Error changing password:', error);
+      
+      let errorMessage = 'Failed to change password';
+      
+      if (error.code === 'auth/wrong-password') {
+        errorMessage = 'Current password is incorrect';
+      } else if (error.code === 'auth/weak-password') {
+        errorMessage = 'New password is too weak';
+      } else if (error.code === 'auth/requires-recent-login') {
+        errorMessage = 'Please log out and log in again before changing your password';
+      } else if (error.message) {
+        errorMessage = `Failed to change password: ${error.message}`;
+      }
+      
+      showToast(errorMessage, 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleSaveEdit = async () => {
@@ -427,25 +505,37 @@ const AdminProfile: React.FC<AdminProfileProps> = ({ user, db, auth, onLogout, o
                 </div>
 
                 {/* Navigation Buttons */}
-                <nav className="flex flex-row lg:flex-col gap-1.5 lg:gap-1 w-full">
+                <nav className="space-y-1">
                   <button
                     onClick={() => setActiveView('profile')}
-                    className={`flex-1 flex items-center justify-center lg:justify-start gap-1.5 lg:gap-3 px-2 lg:px-4 py-2 lg:py-3 rounded-lg font-medium transition-all ${
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-all ${
                       activeView === 'profile'
                         ? 'bg-green-100 text-green-700 shadow-sm'
                         : 'text-gray-600 hover:bg-gray-100'
                     }`}
                   >
-                    <User className="w-4 h-4 lg:w-5 lg:h-5" />
-                    <span className="text-xs sm:text-sm lg:text-base">Personal Information</span>
+                    <User className="w-5 h-5" />
+                    <span>Personal Information</span>
+                  </button>
+
+                  <button
+                    onClick={() => setActiveView('changePassword')}
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-all ${
+                      activeView === 'changePassword'
+                        ? 'bg-green-100 text-green-700 shadow-sm'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    <Lock className="w-5 h-5" />
+                    <span>Change Password</span>
                   </button>
 
                   <button
                     onClick={handleLogoutClick}
-                    className="flex-1 flex items-center justify-center lg:justify-start gap-1.5 lg:gap-3 px-2 lg:px-4 py-2 lg:py-3 rounded-lg font-medium text-red-600 hover:bg-red-50 transition-all"
+                    className="w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-red-600 hover:bg-red-50 transition-all"
                   >
-                    <LogOut className="w-4 h-4 lg:w-5 lg:h-5" />
-                    <span className="text-xs sm:text-sm lg:text-base">Logout</span>
+                    <LogOut className="w-5 h-5" />
+                    <span>Logout</span>
                   </button>
                 </nav>
 
@@ -760,6 +850,117 @@ const AdminProfile: React.FC<AdminProfileProps> = ({ user, db, auth, onLogout, o
                           </>
                         ) : (
                           <span>Save Changes</span>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Change Password View */}
+                {activeView === 'changePassword' && (
+                  <div>
+                    <div className="mb-6">
+                      <h2 className="text-xl sm:text-2xl font-bold text-gray-800 mb-2">Change Password</h2>
+                      <p className="text-sm sm:text-base text-gray-600">Update your account password</p>
+                    </div>
+
+                    <div className="bg-gray-50 rounded-2xl p-4 sm:p-6 border border-gray-200 space-y-4 max-w-2xl">
+                      <div>
+                        <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-2">
+                          Current Password <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showCurrentPassword ? 'text' : 'password'}
+                            value={passwordData.currentPassword}
+                            onChange={(e) => setPasswordData({...passwordData, currentPassword: e.target.value})}
+                            className="w-full px-3 sm:px-4 py-2.5 sm:py-3 pr-10 text-sm border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-green-400 focus:border-green-400"
+                            placeholder="Enter current password"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            {showCurrentPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-2">
+                          New Password <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showNewPassword ? 'text' : 'password'}
+                            value={passwordData.newPassword}
+                            onChange={(e) => setPasswordData({...passwordData, newPassword: e.target.value})}
+                            className="w-full px-3 sm:px-4 py-2.5 sm:py-3 pr-10 text-sm border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-green-400 focus:border-green-400"
+                            placeholder="Enter new password (min. 6 characters)"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewPassword(!showNewPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            {showNewPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-2">
+                          Confirm New Password <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showConfirmPassword ? 'text' : 'password'}
+                            value={passwordData.confirmPassword}
+                            onChange={(e) => setPasswordData({...passwordData, confirmPassword: e.target.value})}
+                            className="w-full px-3 sm:px-4 py-2.5 sm:py-3 pr-10 text-sm border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-green-400 focus:border-green-400"
+                            placeholder="Re-enter new password"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 sm:p-4 mt-4">
+                        <p className="text-xs sm:text-sm text-blue-800">
+                          <strong>Note:</strong> Password must be at least 6 characters long. You will remain logged in after changing your password.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 sm:gap-4 mt-6 sm:mt-8">
+                      <button
+                        onClick={() => {
+                          setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+                          setActiveView('profile');
+                        }}
+                        disabled={isSaving}
+                        className="w-full sm:w-auto px-6 sm:px-8 py-3 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-xl font-semibold transition-all disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={handleChangePassword}
+                        disabled={isSaving}
+                        className="w-full sm:w-auto px-6 sm:px-8 py-3 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        {isSaving ? (
+                          <>
+                            <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                            <span>Changing...</span>
+                          </>
+                        ) : (
+                          <span>Change Password</span>
                         )}
                       </button>
                     </div>

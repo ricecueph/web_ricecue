@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Lock, LogOut, Shield, FileText, UserPlus, CheckCircle, XCircle, AlertCircle, X, Mail, MapPin, Calendar, UserCheck, Eye, EyeOff, Printer, Trash2 } from 'lucide-react';
+import { User, Lock, LogOut, Shield, FileText, UserPlus, CheckCircle, XCircle, AlertCircle, X, Mail, MapPin, Calendar, UserCheck, Eye, EyeOff, Printer, Trash2, FileDown } from 'lucide-react';
 import { Firestore, doc, getDoc, updateDoc, collection, getDocs, query, orderBy, limit, setDoc, deleteDoc } from 'firebase/firestore';
 import { createUserWithEmailAndPassword, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { auth as firebaseAuth } from '../firebaseauth/myfirebase';
+import * as XLSX from 'xlsx';
 
 interface ProfilePageProps {
   user: any;
@@ -20,7 +21,7 @@ interface Toast {
   type: 'success' | 'error' | 'info';
 }
 
-type ActiveView = 'profile' | 'editProfile' | 'activityLogs' | 'createAdmin';
+type ActiveView = 'profile' | 'editProfile' | 'activityLogs' | 'createAdmin' | 'changePassword';
 
 // OTP Input Component
 interface OTPInputProps {
@@ -116,6 +117,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [selectedLogs, setSelectedLogs] = useState<string[]>([]);
   const [showDeleteLogsModal, setShowDeleteLogsModal] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
 
   // OTP states
   const [showOTPModal, setShowOTPModal] = useState(false);
@@ -147,6 +149,16 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
     password: '',
     confirmPassword: ''
   });
+
+  const [passwordData, setPasswordData] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: ''
+  });
+
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [activityLogs, setActivityLogs] = useState<any[]>([]);
 
@@ -714,65 +726,122 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
     }
   };
 
-  // Print logs
-  const handlePrintLogs = () => {
-    const printWindow = window.open('', '', 'width=800,height=600');
-    if (!printWindow) return;
+  // Export logs to Excel
+  const handleExportLogsToExcel = async () => {
+    const logsData = activityLogs.map(log => ({
+      'User Name': log.userName || log.email || 'Unknown User',
+      'Email': log.email || '',
+      'Role': log.role === 'super_admin' ? 'Super Admin' : log.role || 'Admin',
+      'Action': log.action || log.activity || 'No description',
+      'Status': log.status || 'completed',
+      'Timestamp': formatTimestamp(log.timestamp || log.createdAt)
+    }));
 
-    const logsHtml = activityLogs.map(log => `
-      <div style="margin-bottom: 20px; padding: 15px; border: 1px solid #ddd; border-radius: 8px;">
-        <div style="font-weight: bold; font-size: 16px; margin-bottom: 5px;">
-          ${log.userName || log.email || 'Unknown User'}
-          <span style="background: ${log.role === 'super_admin' ? '#d1fae5' : '#dbeafe'}; 
-                      color: ${log.role === 'super_admin' ? '#065f46' : '#1e40af'}; 
-                      padding: 2px 8px; border-radius: 12px; font-size: 12px; margin-left: 10px;">
-            ${log.role === 'super_admin' ? 'Super Admin' : log.role || 'Admin'}
-          </span>
-        </div>
-        <div style="margin: 8px 0; color: #374151;">${log.action || log.activity || 'No description'}</div>
-        <div style="font-size: 14px; color: #6b7280;">${formatTimestamp(log.timestamp || log.createdAt)}</div>
-        <div style="margin-top: 5px;">
-          <span style="background: ${log.status === 'success' ? '#d1fae5' : '#fee2e2'}; 
-                      color: ${log.status === 'success' ? '#065f46' : '#991b1b'}; 
-                      padding: 4px 12px; border-radius: 12px; font-size: 12px;">
-            ${log.status || 'completed'}
-          </span>
-        </div>
-      </div>
-    `).join('');
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(logsData);
+    XLSX.utils.book_append_sheet(wb, ws, 'Activity Logs');
 
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Activity Logs - ${new Date().toLocaleDateString()}</title>
-        <style>
-          body { font-family: Arial, sans-serif; padding: 20px; }
-          h1 { color: #1f2937; border-bottom: 2px solid #10b981; padding-bottom: 10px; }
-          .print-date { color: #6b7280; font-size: 14px; margin-bottom: 20px; }
-        </style>
-      </head>
-      <body>
-        <h1>Activity Logs Report</h1>
-        <div class="print-date">Generated on: ${new Date().toLocaleString()}</div>
-        ${logsHtml}
-      </body>
-      </html>
-    `);
+    const fileName = `Activity_Logs_${new Date().toISOString().split('T')[0]}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    setShowExportMenu(false);
     
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-      printWindow.close();
-    }, 250);
-
+    showToast(`Exported ${logsData.length} activity logs to Excel successfully`, 'success');
+    
     if (userData.id || user?.id || user?.uid) {
-      logAdminActivity(
+      await logAdminActivity(
         db,
         userData.id || user?.id || user?.uid,
-        'Printed activity logs',
-        { count: activityLogs.length, timestamp: new Date().toISOString() }
+        'Exported activity logs to Excel',
+        { 
+          count: logsData.length, 
+          fileName,
+          timestamp: new Date().toISOString() 
+        }
+      );
+    }
+  };
+
+  // Export logs to CSV
+  const handleExportLogsToCSV = async () => {
+    const logsData = activityLogs.map(log => ({
+      'User Name': log.userName || log.email || 'Unknown User',
+      'Email': log.email || '',
+      'Role': log.role === 'super_admin' ? 'Super Admin' : log.role || 'Admin',
+      'Action': log.action || log.activity || 'No description',
+      'Status': log.status || 'completed',
+      'Timestamp': formatTimestamp(log.timestamp || log.createdAt)
+    }));
+
+    const headers = Object.keys(logsData[0] || {});
+    const csvContent = [
+      headers.join(','),
+      ...logsData.map(row => headers.map(header => `"${row[header as keyof typeof row]}"`).join(','))
+    ].join('\n');
+    
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Activity_Logs_${new Date().toISOString().split('T')[0]}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setShowExportMenu(false);
+    
+    showToast(`Exported ${logsData.length} activity logs to CSV successfully`, 'success');
+    
+    if (userData.id || user?.id || user?.uid) {
+      await logAdminActivity(
+        db,
+        userData.id || user?.id || user?.uid,
+        'Exported activity logs to CSV',
+        { 
+          count: logsData.length,
+          timestamp: new Date().toISOString() 
+        }
+      );
+    }
+  };
+
+  // Export summary report
+  const handleExportLogsSummary = async () => {
+    let csvContent = 'Activity Logs Summary Report\n';
+    csvContent += `Generated: ${new Date().toLocaleString()}\n\n`;
+    
+    csvContent += 'Total Logs\n';
+    csvContent += `Count,${activityLogs.length}\n\n`;
+    
+    csvContent += 'Status Distribution\n';
+    csvContent += 'Status,Count\n';
+    csvContent += `"Success",${activityLogs.filter(l => l.status === 'success').length}\n`;
+    csvContent += `"Error",${activityLogs.filter(l => l.status === 'error').length}\n`;
+    csvContent += `"Other",${activityLogs.filter(l => l.status !== 'success' && l.status !== 'error').length}\n\n`;
+    
+    csvContent += 'Role Distribution\n';
+    csvContent += 'Role,Count\n';
+    csvContent += `"Super Admin",${activityLogs.filter(l => l.role === 'super_admin').length}\n`;
+    csvContent += `"Admin",${activityLogs.filter(l => l.role !== 'super_admin').length}\n`;
+    
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', `activity_logs_summary_${new Date().toISOString().split('T')[0]}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setShowExportMenu(false);
+    
+    showToast('Summary report exported successfully', 'success');
+    
+    if (userData.id || user?.id || user?.uid) {
+      await logAdminActivity(
+        db,
+        userData.id || user?.id || user?.uid,
+        'Exported activity logs summary report',
+        { timestamp: new Date().toISOString() }
       );
     }
   };
@@ -986,6 +1055,18 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                   >
                     <User className="w-5 h-5" />
                     <span>Personal Information</span>
+                  </button>
+
+                  <button
+                    onClick={() => setActiveView('changePassword')}
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-all ${
+                      activeView === 'changePassword'
+                        ? 'bg-green-100 text-green-700 shadow-sm'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    <Lock className="w-5 h-5" />
+                    <span>Change Password</span>
                   </button>
 
                   <button
@@ -1379,14 +1460,59 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                         <p className="text-sm sm:text-base text-gray-600">Registered admin activity history</p>
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        <button
-                          onClick={handlePrintLogs}
-                          disabled={activityLogs.length === 0}
-                          className="px-4 py-2 bg-blue-500 hover:bg-blue-600 disabled:bg-gray-400 text-white rounded-lg font-semibold transition-all flex items-center gap-2"
-                        >
-                          <Printer className="w-4 h-4" />
-                          <span>Print</span>
-                        </button>
+                        <div className="relative">
+                          <button
+                            onClick={() => setShowExportMenu(!showExportMenu)}
+                            disabled={activityLogs.length === 0}
+                            className="px-4 py-2 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed text-white rounded-lg font-semibold transition-all flex items-center gap-2"
+                          >
+                            <FileDown className="w-4 h-4" />
+                            <span>Export</span>
+                          </button>
+                          
+                          {/* Export Menu Dropdown */}
+                          {showExportMenu && (
+                            <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
+                              <div className="py-2">
+                                {/* Export as CSV */}
+                                <button
+                                  onClick={handleExportLogsToCSV}
+                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                                >
+                                  <FileDown className="w-4 h-4 text-green-600" />
+                                  <div>
+                                    <div className="font-medium">Export Data as CSV</div>
+                                    <div className="text-xs text-gray-500">Download all activity logs</div>
+                                  </div>
+                                </button>
+                                
+                                {/* Export as Excel */}
+                                <button
+                                  onClick={handleExportLogsToExcel}
+                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                                >
+                                  <FileDown className="w-4 h-4 text-green-600" />
+                                  <div>
+                                    <div className="font-medium">Export Data as Excel</div>
+                                    <div className="text-xs text-gray-500">Download all activity logs</div>
+                                  </div>
+                                </button>
+                                
+                                {/* Export Summary */}
+                                <button
+                                  onClick={handleExportLogsSummary}
+                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                                >
+                                  <FileDown className="w-4 h-4 text-blue-600" />
+                                  <div>
+                                    <div className="font-medium">Export Summary as CSV</div>
+                                    <div className="text-xs text-gray-500">Download statistics summary</div>
+                                  </div>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                         <button
                           onClick={() => {
                             if (selectedLogs.length > 0) {
@@ -1407,7 +1533,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                             await handleLoadActivityLogs();
                           }}
                           disabled={loadingLogs}
-                          className="px-4 py-2 bg-green-500 hover:bg-green-600 disabled:bg-gray-400 text-white rounded-lg font-semibold transition-all flex items-center gap-2"
+                          className="px-4 py-2 bg-blue-500 hover:bg-blue-600 disabled:bg-gray-400 text-white rounded-lg font-semibold transition-all flex items-center gap-2"
                         >
                           {loadingLogs ? (
                             <>
@@ -1517,6 +1643,117 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                           </div>
                         </>
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Change Password View */}
+                {activeView === 'changePassword' && (
+                  <div>
+                    <div className="mb-6">
+                      <h2 className="text-xl sm:text-2xl font-bold text-gray-800 mb-2">Change Password</h2>
+                      <p className="text-sm sm:text-base text-gray-600">Update your account password</p>
+                    </div>
+
+                    <div className="bg-gray-50 rounded-2xl p-4 sm:p-6 border border-gray-200 space-y-4 max-w-2xl">
+                      <div>
+                        <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-2">
+                          Current Password <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showCurrentPassword ? 'text' : 'password'}
+                            value={passwordData.currentPassword}
+                            onChange={(e) => setPasswordData({...passwordData, currentPassword: e.target.value})}
+                            className="w-full px-3 sm:px-4 py-2.5 sm:py-3 pr-10 text-sm border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-green-400 focus:border-green-400"
+                            placeholder="Enter current password"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            {showCurrentPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-2">
+                          New Password <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showNewPassword ? 'text' : 'password'}
+                            value={passwordData.newPassword}
+                            onChange={(e) => setPasswordData({...passwordData, newPassword: e.target.value})}
+                            className="w-full px-3 sm:px-4 py-2.5 sm:py-3 pr-10 text-sm border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-green-400 focus:border-green-400"
+                            placeholder="Enter new password (min. 6 characters)"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewPassword(!showNewPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            {showNewPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-2">
+                          Confirm New Password <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showConfirmPassword ? 'text' : 'password'}
+                            value={passwordData.confirmPassword}
+                            onChange={(e) => setPasswordData({...passwordData, confirmPassword: e.target.value})}
+                            className="w-full px-3 sm:px-4 py-2.5 sm:py-3 pr-10 text-sm border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-green-400 focus:border-green-400"
+                            placeholder="Re-enter new password"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 sm:p-4 mt-4">
+                        <p className="text-xs sm:text-sm text-blue-800">
+                          <strong>Note:</strong> Password must be at least 6 characters long. You will remain logged in after changing your password.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 sm:gap-4 mt-6 sm:mt-8">
+                      <button
+                        onClick={() => {
+                          setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+                          setActiveView('profile');
+                        }}
+                        disabled={isSaving}
+                        className="w-full sm:w-auto px-6 sm:px-8 py-3 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-xl font-semibold transition-all disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={handleChangePassword}
+                        disabled={isSaving}
+                        className="w-full sm:w-auto px-6 sm:px-8 py-3 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        {isSaving ? (
+                          <>
+                            <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                            <span>Changing...</span>
+                          </>
+                        ) : (
+                          <span>Change Password</span>
+                        )}
+                      </button>
                     </div>
                   </div>
                 )}

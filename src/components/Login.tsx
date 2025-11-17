@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Eye, EyeOff, CheckCircle, XCircle, AlertCircle, X } from 'lucide-react';
 import { signInWithEmailAndPassword } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, collection, setDoc } from "firebase/firestore";
 import { auth, db } from '../firebaseauth/myfirebase';
 
 interface LoginProps {
@@ -23,6 +23,8 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
   const [scrolled, setScrolled] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [detectedRole, setDetectedRole] = useState<'admin' | 'super_admin' | null>(null);
+  const [checkingEmail, setCheckingEmail] = useState(false);
 
   const handleForgotPassword = () => {
     onForgotPassword();
@@ -72,24 +74,70 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
         const userData = userDoc.data();
         const userRole = userData.role;
         
-        // Validate that the selected role matches the user's actual role
-        if (userRole === role) {
-          const roleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
-          showToast('success', `Login successful! Welcome back, ${roleDisplay}`);
-          
-          // Keep loading state for a bit to show the toast
-          setTimeout(() => {
-            setLoading(false);
-            // AuthWrapper will handle the actual navigation based on the user's role
-          }, 1500);
-        } else {
-          // User selected wrong role
+        // Strictly validate that the selected role matches the user's actual role
+        if (userRole !== role) {
+          // User selected wrong role - deny access
           const actualRoleDisplay = userRole === 'super_admin' ? 'Super Admin' : 'Admin';
           const selectedRoleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
-          showToast('error', `Access denied. Your account is registered as ${actualRoleDisplay}, but you selected ${selectedRoleDisplay}`);
+          
+          // Log failed login attempt
+          try {
+            const logsRef = collection(db, 'activityLogs');
+            await setDoc(doc(logsRef), {
+              userId: user.uid,
+              userName: userData.fullName || `${userData.firstName || ''} ${userData.lastName || ''}`.trim(),
+              email: userData.email || email,
+              role: userRole,
+              action: `Failed login attempt - Wrong role selected`,
+              details: {
+                actualRole: userRole,
+                selectedRole: role,
+                timestamp: new Date().toISOString()
+              },
+              timestamp: new Date(),
+              status: 'error',
+              createdAt: new Date().toISOString()
+            });
+          } catch (logError) {
+            console.error('Error logging failed attempt:', logError);
+          }
+          
+          showToast('error', `Access denied. Your account is registered as ${actualRoleDisplay}, but you selected ${selectedRoleDisplay}. Please select the correct role.`);
           await auth.signOut();
           setLoading(false);
+          return;
         }
+        
+        // Role matches - allow login
+        const roleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
+        
+        // Log successful login activity
+        try {
+          const logsRef = collection(db, 'activityLogs');
+          await setDoc(doc(logsRef), {
+            userId: user.uid,
+            userName: userData.fullName || `${userData.firstName || ''} ${userData.lastName || ''}`.trim(),
+            email: userData.email || email,
+            role: userRole,
+            action: `User logged in as ${roleDisplay}`,
+            details: {
+              loginTime: new Date().toISOString(),
+              selectedRole: role
+            },
+            timestamp: new Date(),
+            status: 'success',
+            createdAt: new Date().toISOString()
+          });
+        } catch (logError) {
+          console.error('Error logging activity:', logError);
+          // Don't block login if logging fails
+        }
+        
+        showToast('success', `Login successful! Welcome back, ${roleDisplay}`);
+        
+        // Let AuthWrapper handle navigation immediately
+        setLoading(false);
+        // AuthWrapper will handle the actual navigation based on the user's role
       } else {
         showToast('error', 'User data not found. Please contact support');
         await auth.signOut();
