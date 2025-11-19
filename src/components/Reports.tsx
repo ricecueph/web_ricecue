@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { TrendingUp, Download, Filter, X, Calendar, FileDown, ChevronDown, ChevronUp } from 'lucide-react';
 import * as Chart from 'chart.js';
 import { Firestore, collectionGroup, getDocs, query } from 'firebase/firestore';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 // Register Chart.js components
 const { Chart: ChartJS, registerables } = Chart;
@@ -348,7 +350,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
     link.setAttribute('href', url);
-    link.setAttribute('download', `rice_disease_report_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `Rice_Disease_Report_${new Date().toISOString().split('T')[0]}.csv`);
     link.style.visibility = 'hidden';
     document.body.appendChild(link);
     link.click();
@@ -359,8 +361,6 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
   // Download charts as PDF with proper rendering
   const downloadPDF = async () => {
     try {
-      const { default: jsPDF } = await import('jspdf');
-      
       // Wait a bit to ensure all charts are fully rendered
       await new Promise(resolve => setTimeout(resolve, 500));
       
@@ -372,16 +372,23 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       // Title
       pdf.setFontSize(20);
       pdf.setTextColor(40, 40, 40);
-      pdf.text('Rice Disease Reports', pageWidth / 2, yOffset, { align: 'center' });
+      pdf.text('Rice Disease Analytics Report', pageWidth / 2, yOffset, { align: 'center' });
       yOffset += 10;
 
       // Date range if filtered
       pdf.setFontSize(10);
       pdf.setTextColor(100, 100, 100);
+      const currentDate = new Date().toLocaleDateString();
+      const currentTime = new Date().toLocaleTimeString();
+      pdf.text(`Generated: ${currentDate} ${currentTime}`, pageWidth / 2, yOffset, { align: 'center' });
+      yOffset += 5;
+      
       if (filters.startDate || filters.endDate) {
         const dateText = `Date Range: ${filters.startDate || 'Start'} to ${filters.endDate || 'End'}`;
         pdf.text(dateText, pageWidth / 2, yOffset, { align: 'center' });
         yOffset += 10;
+      } else {
+        yOffset += 5;
       }
 
       // Summary stats (exclude Healthy)
@@ -394,7 +401,11 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       yOffset += 6;
       pdf.text(`Total Disease Types: ${uniqueDiseasesNonHealthy}`, 15, yOffset);
       yOffset += 6;
-      pdf.text(`Report Generated: ${new Date().toLocaleString()}`, 15, yOffset);
+      
+      const caseStatusData = getCaseStatusData();
+      pdf.text(`Pending Cases: ${caseStatusData.find(d => d.label === 'Pending')?.value || 0}`, 15, yOffset);
+      yOffset += 6;
+      pdf.text(`Treated Cases: ${caseStatusData.find(d => d.label === 'Treated')?.value || 0}`, 15, yOffset);
       yOffset += 15;
 
       // Function to add chart to PDF
@@ -430,7 +441,64 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       // Add all charts
       console.log('Adding charts to PDF...');
       addChartToPDF(barChartRef.current, 'Monthly Disease Distribution');
-      addChartToPDF(pieChartRef.current, 'Case Status Breakdown');
+      
+      // Add pie chart with smaller size
+      if (pieChartRef.current) {
+        try {
+          const imgData = pieChartRef.current.toDataURL('image/png', 1.0);
+          const imgWidth = 80; // Smaller width for pie chart
+          const imgHeight = (pieChartRef.current.height * imgWidth) / pieChartRef.current.width;
+          
+          // Check if we need a new page
+          if (yOffset + imgHeight + 20 > pageHeight) {
+            pdf.addPage();
+            yOffset = 20;
+          }
+          
+          pdf.setFontSize(12);
+          pdf.setTextColor(40, 40, 40);
+          pdf.text('Case Status Breakdown', 15, yOffset);
+          yOffset += 10;
+          
+          // Center the smaller pie chart
+          const xOffset = (pageWidth - imgWidth) / 2;
+          pdf.addImage(imgData, 'PNG', xOffset, yOffset, imgWidth, imgHeight);
+          yOffset += imgHeight + 10;
+          
+          // Add case status table below the pie chart
+          const statusTableData = caseStatusData.map(status => [
+            status.label,
+            status.value.toString(),
+            `${Math.round((status.value / (caseStatusData.reduce((sum, item) => sum + item.value, 0) || 1)) * 100)}%`
+          ]);
+          
+          autoTable(pdf, {
+            head: [['Status', 'Count', 'Percentage']],
+            body: statusTableData,
+            startY: yOffset,
+            theme: 'grid',
+            headStyles: {
+              fillColor: [34, 197, 94],
+              textColor: 255,
+              fontStyle: 'bold',
+            },
+            styles: {
+              fontSize: 10,
+              cellPadding: 3,
+              halign: 'center',
+            },
+            alternateRowStyles: {
+              fillColor: [245, 245, 245],
+            },
+            margin: { left: (pageWidth - 120) / 2, right: (pageWidth - 120) / 2 },
+          });
+          
+          yOffset = (pdf as any).lastAutoTable.finalY + 15;
+        } catch (error) {
+          console.error('Error adding pie chart:', error);
+        }
+      }
+      
       addChartToPDF(lineChartRef.current, 'Disease Trends Over Time');
       addChartToPDF(radarChartRef.current, 'System Performance Metrics');
       addChartToPDF(areaChartRef.current, 'Total Scanned Diseases');
@@ -439,46 +507,94 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       pdf.addPage();
       yOffset = 20;
       
-      // Common Diseases Section
+      // Disease Distribution Table
       pdf.setFontSize(14);
       pdf.setTextColor(40, 40, 40);
-      pdf.text('Common Rice Leaf Diseases', 15, yOffset);
+      pdf.text('Disease Distribution Summary', 15, yOffset);
       yOffset += 10;
       
-      pdf.setFontSize(10);
       const diseaseData = getDiseaseData();
-      const totalDiseased = filteredScans.filter(s => s.diseaseName !== 'Healthy').length || 0;
-      diseaseData.forEach((disease, index) => {
-        if (yOffset > pageHeight - 20) {
-          pdf.addPage();
-          yOffset = 20;
-        }
+      const totalDiseased = filteredScans.filter(s => s.diseaseName !== 'Healthy').length || 1;
+      
+      const diseaseTableData = diseaseData.map(disease => {
         const count = Math.round((disease.percentage / 100) * totalDiseased);
-        pdf.text(`${index + 1}. ${disease.name}: ${disease.percentage}% (${count} cases)`, 20, yOffset);
-        yOffset += 7;
+        return [disease.name, `${disease.percentage}%`, count.toString()];
       });
       
-      yOffset += 10;
+      autoTable(pdf, {
+        head: [['Disease Name', 'Percentage', 'Count']],
+        body: diseaseTableData,
+        startY: yOffset,
+        theme: 'grid',
+        headStyles: {
+          fillColor: [34, 197, 94],
+          textColor: 255,
+          fontStyle: 'bold',
+        },
+        styles: {
+          fontSize: 10,
+          cellPadding: 3,
+        },
+        alternateRowStyles: {
+          fillColor: [245, 245, 245],
+        },
+      });
       
-      // High-Risk Areas Section
+      yOffset = (pdf as any).lastAutoTable.finalY + 15;
+      
+      // High-Risk Areas Table
+      if (yOffset > pageHeight - 60) {
+        pdf.addPage();
+        yOffset = 20;
+      }
+      
       pdf.setFontSize(14);
       pdf.text('High-Risk Areas (GPS-based)', 15, yOffset);
       yOffset += 10;
       
-      pdf.setFontSize(10);
       const barangayData = getBarangayData();
-      barangayData.forEach((barangay, index) => {
-        if (yOffset > pageHeight - 20) {
-          pdf.addPage();
-          yOffset = 20;
-        }
+      const barangayTableData = barangayData.slice(0, 10).map((barangay, index) => {
         const totalInfected = filteredScans.filter(s => s.diseaseName !== 'Healthy').length;
         const count = Math.round((barangay.percentage / 100) * totalInfected);
-        pdf.text(`${index + 1}. ${barangay.name}: ${barangay.percentage}% (${count} cases)`, 20, yOffset);
-        yOffset += 7;
+        return [(index + 1).toString(), barangay.name, `${barangay.percentage}%`, count.toString()];
       });
+      
+      autoTable(pdf, {
+        head: [['Rank', 'Barangay', 'Percentage', 'Cases']],
+        body: barangayTableData,
+        startY: yOffset,
+        theme: 'grid',
+        headStyles: {
+          fillColor: [239, 68, 68],
+          textColor: 255,
+          fontStyle: 'bold',
+        },
+        styles: {
+          fontSize: 10,
+          cellPadding: 3,
+        },
+        alternateRowStyles: {
+          fillColor: [245, 245, 245],
+        },
+      });
+      
+      yOffset = (pdf as any).lastAutoTable.finalY + 15;
 
-      pdf.save(`rice_disease_report_${new Date().toISOString().split('T')[0]}.pdf`);
+      // Add footer to all pages
+      const pageCount = pdf.getNumberOfPages();
+      for (let i = 1; i <= pageCount; i++) {
+        pdf.setPage(i);
+        pdf.setFontSize(8);
+        pdf.setTextColor(150);
+        pdf.text(
+          `Page ${i} of ${pageCount}`,
+          pageWidth / 2,
+          pageHeight - 10,
+          { align: 'center' }
+        );
+      }
+
+      pdf.save(`Rice_Disease_Analytics_Report_${new Date().toISOString().split('T')[0]}.pdf`);
       setShowDownloadMenu(false);
     } catch (error) {
       console.error('Error generating PDF:', error);
@@ -519,7 +635,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
     link.setAttribute('href', url);
-    link.setAttribute('download', `rice_disease_summary_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `Rice_Disease_Summary_${new Date().toISOString().split('T')[0]}.csv`);
     link.style.visibility = 'hidden';
     document.body.appendChild(link);
     link.click();
@@ -1404,7 +1520,13 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
           <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">Monthly Disease Distribution</h3>
           <div className="h-80 sm:h-96">
-            <canvas ref={barChartRef}></canvas>
+            {filteredScans.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-gray-500">
+                <p>No data available</p>
+              </div>
+            ) : (
+              <canvas ref={barChartRef}></canvas>
+            )}
           </div>
         </div>
 
@@ -1412,23 +1534,31 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
           <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">Case Status Breakdown</h3>
           <div className="h-80 sm:h-96 flex flex-col lg:flex-row gap-4 items-center justify-center">
-            <div className="relative w-full lg:flex-1 max-w-[280px] sm:max-w-xs lg:max-w-sm h-48 sm:h-64 lg:h-full flex items-center justify-center">
-              <canvas ref={pieChartRef}></canvas>
-              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-xl sm:text-2xl font-bold text-gray-800">
-                  {caseStatusData.reduce((sum, item) => sum + item.value, 0)}
-                </span>
-                <span className="text-xs sm:text-sm text-gray-500">Total Cases</span>
+            {filteredScans.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-gray-500">
+                <p>No data available</p>
               </div>
-            </div>
-            <div className="grid grid-cols-2 lg:flex lg:flex-col gap-x-6 gap-y-2 lg:gap-2 justify-center w-full lg:w-auto px-4 lg:px-0">
-              {caseStatusData.map((item, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }}></div>
-                  <span className="text-xs sm:text-sm text-gray-700 whitespace-nowrap">{item.label}</span>
+            ) : (
+              <>
+                <div className="relative w-full lg:flex-1 max-w-[280px] sm:max-w-xs lg:max-w-sm h-48 sm:h-64 lg:h-full flex items-center justify-center">
+                  <canvas ref={pieChartRef}></canvas>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span className="text-xl sm:text-2xl font-bold text-gray-800">
+                      {caseStatusData.reduce((sum, item) => sum + item.value, 0)}
+                    </span>
+                    <span className="text-xs sm:text-sm text-gray-500">Total Cases</span>
+                  </div>
                 </div>
-              ))}
-            </div>
+                <div className="grid grid-cols-2 lg:flex lg:flex-col gap-x-6 gap-y-2 lg:gap-2 justify-center w-full lg:w-auto px-4 lg:px-0">
+                  {caseStatusData.map((item, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }}></div>
+                      <span className="text-xs sm:text-sm text-gray-700 whitespace-nowrap">{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -1437,7 +1567,13 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
         <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">Disease Trends Over Time</h3>
         <div className="h-80 sm:h-96">
-          <canvas ref={lineChartRef}></canvas>
+          {filteredScans.length === 0 ? (
+            <div className="flex items-center justify-center h-full text-gray-500">
+              <p>No data available</p>
+            </div>
+          ) : (
+            <canvas ref={lineChartRef}></canvas>
+          )}
         </div>
       </div>
 
@@ -1447,9 +1583,15 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
           <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">System Performance Metrics</h3>
           <div className="h-80 flex items-center justify-center">
-            <div className="w-full max-w-md h-full">
-              <canvas ref={radarChartRef}></canvas>
-            </div>
+            {filteredScans.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-gray-500">
+                <p>No data available</p>
+              </div>
+            ) : (
+              <div className="w-full max-w-md h-full">
+                <canvas ref={radarChartRef}></canvas>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1457,7 +1599,13 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
           <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">Total Scanned Diseases</h3>
           <div className="h-80">
-            <canvas ref={areaChartRef}></canvas>
+            {filteredScans.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-gray-500">
+                <p>No data available</p>
+              </div>
+            ) : (
+              <canvas ref={areaChartRef}></canvas>
+            )}
           </div>
         </div>
       </div>

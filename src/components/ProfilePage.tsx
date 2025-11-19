@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Lock, LogOut, Shield, FileText, UserPlus, CheckCircle, XCircle, AlertCircle, X, Mail, MapPin, Calendar, UserCheck, Eye, EyeOff, Printer, Trash2, FileDown } from 'lucide-react';
-import { Firestore, doc, getDoc, updateDoc, collection, getDocs, query, orderBy, limit, setDoc, deleteDoc } from 'firebase/firestore';
+import { User, Lock, LogOut, Shield, FileText, UserPlus, CheckCircle, XCircle, AlertCircle, X, Mail, MapPin, Eye, EyeOff, FileDown } from 'lucide-react';
+import { Firestore, doc, getDoc, updateDoc, collection, getDocs, query, orderBy, limit, setDoc } from 'firebase/firestore';
 import { createUserWithEmailAndPassword, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { auth as firebaseAuth } from '../firebaseauth/myfirebase';
 import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 interface ProfilePageProps {
   user: any;
@@ -115,8 +117,6 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
   const [userData, setUserData] = useState<any>({});
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
-  const [selectedLogs, setSelectedLogs] = useState<string[]>([]);
-  const [showDeleteLogsModal, setShowDeleteLogsModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
 
   // OTP states
@@ -692,39 +692,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
     onLogout();
   };
 
-  // Delete selected logs
-  const handleDeleteSelectedLogs = async () => {
-    if (selectedLogs.length === 0) {
-      showToast('Please select logs to delete', 'error');
-      return;
-    }
 
-    try {
-      await Promise.all(
-        selectedLogs.map(logId => deleteDoc(doc(db, 'activityLogs', logId)))
-      );
-
-      if (userData.id || user?.id || user?.uid) {
-        await logAdminActivity(
-          db,
-          userData.id || user?.id || user?.uid,
-          `Deleted ${selectedLogs.length} activity log(s)`,
-          { 
-            deletedCount: selectedLogs.length,
-            timestamp: new Date().toISOString() 
-          }
-        );
-      }
-
-      setActivityLogs(activityLogs.filter(log => !selectedLogs.includes(log.id)));
-      setSelectedLogs([]);
-      setShowDeleteLogsModal(false);
-      showToast(`${selectedLogs.length} log(s) deleted successfully`, 'success');
-    } catch (error) {
-      console.error('Error deleting logs:', error);
-      showToast('Failed to delete logs', 'error');
-    }
-  };
 
   // Export logs to Excel
   const handleExportLogsToExcel = async () => {
@@ -846,24 +814,94 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
     }
   };
 
- // Toggle checkbox functions
-  const toggleLogSelection = (logId: string) => {
-    setSelectedLogs(prev => {
-      if (prev.includes(logId)) {
-        return prev.filter(id => id !== logId);
-      } else {
-        return [...prev, logId];
-      }
+  // Export logs to PDF
+  const handleExportLogsToPDF = async () => {
+    const pdf = new jsPDF();
+    const currentDate = new Date().toLocaleDateString();
+    const currentTime = new Date().toLocaleTimeString();
+    
+    // Add title
+    pdf.setFontSize(18);
+    pdf.setTextColor(40, 40, 40);
+    pdf.text('Activity Logs Report', 14, 20);
+    
+    // Add metadata
+    pdf.setFontSize(10);
+    pdf.setTextColor(100, 100, 100);
+    pdf.text(`Generated: ${currentDate} ${currentTime}`, 14, 28);
+    pdf.text(`Total Records: ${activityLogs.length}`, 14, 33);
+    
+    // Prepare table data
+    const tableData = activityLogs.map(log => [
+      log.userName || log.email || 'Unknown User',
+      log.email || 'N/A',
+      log.role === 'super_admin' ? 'Super Admin' : log.role || 'Admin',
+      log.action || log.activity || 'No description',
+      formatTimestamp(log.timestamp || log.createdAt),
+      log.status || 'completed'
+    ]);
+    
+    // Add table
+    autoTable(pdf, {
+      head: [['User Name', 'Email', 'Role', 'Action', 'Timestamp', 'Status']],
+      body: tableData,
+      startY: 40,
+      styles: {
+        fontSize: 8,
+        cellPadding: 2,
+      },
+      headStyles: {
+        fillColor: [34, 197, 94], // Green color
+        textColor: 255,
+        fontStyle: 'bold',
+      },
+      alternateRowStyles: {
+        fillColor: [245, 245, 245],
+      },
+      columnStyles: {
+        0: { cellWidth: 30 }, // User Name
+        1: { cellWidth: 40 }, // Email
+        2: { cellWidth: 25 }, // Role
+        3: { cellWidth: 45 }, // Action
+        4: { cellWidth: 30 }, // Timestamp
+        5: { cellWidth: 20 }, // Status
+      },
+      didDrawPage: (data) => {
+        // Footer
+        const pageCount = pdf.getNumberOfPages();
+        pdf.setFontSize(8);
+        pdf.setTextColor(150);
+        pdf.text(
+          `Page ${data.pageNumber} of ${pageCount}`,
+          pdf.internal.pageSize.width / 2,
+          pdf.internal.pageSize.height - 10,
+          { align: 'center' }
+        );
+      },
     });
-  };
-
-  const toggleAllLogs = () => {
-    if (selectedLogs.length === activityLogs.length && activityLogs.length > 0) {
-      setSelectedLogs([]);
-    } else {
-      setSelectedLogs(activityLogs.map((log, index) => log.id || `log-${index}`));
+    
+    // Save the PDF
+    const fileName = `Activity_Logs_Report_${new Date().toISOString().split('T')[0]}.pdf`;
+    pdf.save(fileName);
+    setShowExportMenu(false);
+    
+    showToast(`Exported ${activityLogs.length} activity logs to PDF successfully`, 'success');
+    
+    if (userData.id || user?.id || user?.uid) {
+      await logAdminActivity(
+        db,
+        userData.id || user?.id || user?.uid,
+        'Exported activity logs to PDF',
+        { 
+          count: activityLogs.length, 
+          fileName,
+          timestamp: new Date().toISOString() 
+        }
+      );
     }
   };
+
+
 
   const formatTimestamp = (timestamp: any) => {
     if (!timestamp) return 'N/A';
@@ -1419,40 +1457,9 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                   </div>
                 )}
 
-                {/* Activity Logs View - UPDATED with scrollable container, print, and delete */}
+                {/* Activity Logs View */}
                 {activeView === 'activityLogs' && (
                   <div className="flex flex-col h-full">
-                    {/* Delete Confirmation Modal */}
-                    {showDeleteLogsModal && (
-                      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-                        <div className="bg-white rounded-2xl p-6 max-w-sm w-full mx-4">
-                          <div className="text-center">
-                            <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                              <Trash2 className="w-8 h-8 text-red-600" />
-                            </div>
-                            <h2 className="text-xl font-bold text-gray-800 mb-2">Delete Logs</h2>
-                            <p className="text-gray-600 mb-4">
-                              Are you sure you want to delete <strong>{selectedLogs.length}</strong> selected log(s)? This action cannot be undone.
-                            </p>
-                          </div>
-                          <div className="flex gap-3">
-                            <button
-                              onClick={() => setShowDeleteLogsModal(false)}
-                              className="flex-1 px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 transition-colors"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              onClick={handleDeleteSelectedLogs}
-                              className="flex-1 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
                     {/* Header with actions */}
                     <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                       <div>
@@ -1498,6 +1505,18 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                                   </div>
                                 </button>
                                 
+                                {/* Export as PDF */}
+                                <button
+                                  onClick={handleExportLogsToPDF}
+                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                                >
+                                  <FileDown className="w-4 h-4 text-red-600" />
+                                  <div>
+                                    <div className="font-medium">Export Data as PDF</div>
+                                    <div className="text-xs text-gray-500">Download formatted report</div>
+                                  </div>
+                                </button>
+                                
                                 {/* Export Summary */}
                                 <button
                                   onClick={handleExportLogsSummary}
@@ -1513,20 +1532,6 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                             </div>
                           )}
                         </div>
-                        <button
-                          onClick={() => {
-                            if (selectedLogs.length > 0) {
-                              setShowDeleteLogsModal(true);
-                            } else {
-                              showToast('Please select logs to delete', 'error');
-                            }
-                          }}
-                          disabled={selectedLogs.length === 0}
-                          className="px-4 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-400 text-white rounded-lg font-semibold transition-all flex items-center gap-2"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                          <span>Delete ({selectedLogs.length})</span>
-                        </button>
                         <button
                           onClick={async () => {
                             setLoadingLogs(true);
@@ -1564,19 +1569,6 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                         </div>
                       ) : (
                         <>
-                          {/* Select All */}
-                          <div className="mb-3 p-3 bg-gray-100 rounded-lg flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={selectedLogs.length === activityLogs.length && activityLogs.length > 0}
-                              onChange={toggleAllLogs}
-                              className="w-4 h-4 text-green-600 border-gray-300 rounded focus:ring-green-500"
-                            />
-                            <span className="text-sm text-gray-700 font-medium">
-                              Select All ({selectedLogs.length} of {activityLogs.length} selected)
-                            </span>
-                          </div>
-
                           {/* Scrollable logs - max height with scroll */}
                           <div className="space-y-3 overflow-y-auto pr-2" style={{ maxHeight: '500px' }}>
                             {activityLogs.map((log, index) => {
@@ -1584,20 +1576,9 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                               return (
                                 <div
                                   key={logKey}
-                                  className={`bg-gray-50 border-2 rounded-xl p-4 sm:p-5 hover:shadow-md transition-all ${
-                                    selectedLogs.includes(logKey) ? 'border-green-500 bg-green-50' : 'border-gray-200'
-                                  }`}
+                                  className="bg-gray-50 border-2 border-gray-200 rounded-xl p-4 sm:p-5 hover:shadow-md transition-all"
                                 >
                                   <div className="flex items-start gap-3">
-                                    {/* Checkbox */}
-                                    <input
-                                      type="checkbox"
-                                      checked={selectedLogs.includes(logKey)}
-                                      onChange={() => toggleLogSelection(logKey)}
-                                      className="mt-1 w-4 h-4 text-green-600 border-gray-300 rounded focus:ring-green-500"
-                                      onClick={(e) => e.stopPropagation()}
-                                    />
-
                                     {/* Log content */}
                                     <div className="flex-1">
                                       <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-2">
@@ -1875,7 +1856,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
         </div>
       </div>
 
-      <style jsx>{`
+      <style>{`
         @keyframes slide-in {
           from {
             transform: translateX(100%);

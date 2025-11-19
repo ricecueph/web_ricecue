@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Firestore, collectionGroup, getDocs, deleteDoc, doc, query, setDoc, getDoc, collection } from 'firebase/firestore';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 interface CaseData {
   id: string;
@@ -882,6 +884,97 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
     showToast('Summary report exported successfully', 'success');
   };
 
+  // Download as PDF
+  const downloadPDF = () => {
+    const doc = new jsPDF();
+    const currentDate = new Date().toLocaleDateString();
+    const currentTime = new Date().toLocaleTimeString();
+    
+    // Add title
+    doc.setFontSize(18);
+    doc.setTextColor(40, 40, 40);
+    doc.text('Case Monitoring Report', 14, 20);
+    
+    // Add metadata
+    doc.setFontSize(10);
+    doc.setTextColor(100, 100, 100);
+    doc.text(`Generated: ${currentDate} ${currentTime}`, 14, 28);
+    doc.text(`Filter: ${activeFilter}`, 14, 33);
+    doc.text(`Total Records: ${sortedData.length}`, 14, 38);
+    
+    // Prepare table data
+    const tableData = sortedData.map(item => [
+      formatFarmerName(item.farmerName),
+      item.diseaseName,
+      item.severity.charAt(0).toUpperCase() + item.severity.slice(1),
+      item.barangay || 'N/A',
+      formatDate(item.dateScanned),
+      `${item.damagePercentage}%`,
+      getStatusLabel(item.status)
+    ]);
+    
+    // Add table
+    autoTable(doc, {
+      head: [['Farmer', 'Disease', 'Severity', 'Location', 'Date', 'Damage', 'Status']],
+      body: tableData,
+      startY: 45,
+      styles: {
+        fontSize: 8,
+        cellPadding: 2,
+      },
+      headStyles: {
+        fillColor: [34, 197, 94], // Green color
+        textColor: 255,
+        fontStyle: 'bold',
+      },
+      alternateRowStyles: {
+        fillColor: [245, 245, 245],
+      },
+      columnStyles: {
+        0: { cellWidth: 30 }, // Farmer
+        1: { cellWidth: 35 }, // Disease
+        2: { cellWidth: 20 }, // Severity
+        3: { cellWidth: 30 }, // Location
+        4: { cellWidth: 22 }, // Date
+        5: { cellWidth: 18 }, // Damage
+        6: { cellWidth: 20 }, // Status
+      },
+      didDrawPage: (data) => {
+        // Footer
+        const pageCount = doc.getNumberOfPages();
+        doc.setFontSize(8);
+        doc.setTextColor(150);
+        doc.text(
+          `Page ${data.pageNumber} of ${pageCount}`,
+          doc.internal.pageSize.width / 2,
+          doc.internal.pageSize.height - 10,
+          { align: 'center' }
+        );
+      },
+    });
+    
+    // Save the PDF
+    const fileName = `Case_Monitoring_Report_${new Date().toISOString().split('T')[0]}.pdf`;
+    doc.save(fileName);
+    setShowDownloadMenu(false);
+    
+    showToast(`Exported ${sortedData.length} cases to PDF successfully`, 'success');
+    
+    if (currentUser?.uid || currentUser?.id) {
+      logAdminActivity(
+        db,
+        currentUser.uid || currentUser.id,
+        'Exported case monitoring data to PDF',
+        { 
+          count: sortedData.length, 
+          filter: activeFilter,
+          fileName,
+          timestamp: new Date().toISOString() 
+        }
+      );
+    }
+  };
+
   if (loading) {
     return (
       <div className="space-y-6 w-full">
@@ -1129,6 +1222,17 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                       <div>
                         <div className="font-medium">Export Data as Excel</div>
                         <div className="text-xs text-gray-500">Download all case records</div>
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={downloadPDF}
+                      className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                    >
+                      <FileDown className="w-4 h-4 text-red-600" />
+                      <div>
+                        <div className="font-medium">Export Data as PDF</div>
+                        <div className="text-xs text-gray-500">Download formatted report</div>
                       </div>
                     </button>
 
@@ -1578,6 +1682,44 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                 >
                   Delete All
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Delete Confirmation Modal */}
+        {showDeleteModal && caseToDelete && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-2xl p-6 max-w-sm w-full mx-4">
+              <div className="text-center">
+                <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <Trash2 className="w-8 h-8 text-red-600" />
+                </div>
+                
+                <h2 className="text-xl font-bold text-gray-800 mb-2">Delete Case</h2>
+                <p className="text-gray-600 mb-4">
+                  Are you sure you want to delete the <strong>{caseToDelete.diseaseName}</strong> case 
+                  for <strong>{formatFarmerName(caseToDelete.farmerName)}</strong>? 
+                  This action cannot be undone.
+                </p>
+                
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => {
+                      setShowDeleteModal(false);
+                      setCaseToDelete(null);
+                    }}
+                    className="flex-1 px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={confirmDelete}
+                    className="flex-1 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           </div>

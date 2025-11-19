@@ -5,6 +5,7 @@ import "leaflet.heat";
 import L from "leaflet";
 import { Sliders, MapPin, Zap, Activity, Menu, X } from "lucide-react";
 import { Firestore, collectionGroup, getDocs, query } from 'firebase/firestore';
+import { JSX } from "react/jsx-runtime";
 
 // Fix default markers
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -55,6 +56,39 @@ const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
   } catch (error) {
     console.error('Reverse geocoding error:', error);
     return 'Location unavailable';
+  }
+};
+
+// Forward geocoding function to get coordinates from barangay name
+const forwardGeocode = async (barangay: string): Promise<{ lat: number; lng: number } | null> => {
+  try {
+    const searchQuery = `${barangay}, Tayabas City, Quezon, Philippines`;
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1`,
+      {
+        headers: {
+          'User-Agent': 'RiceCueApp/1.0'
+        }
+      }
+    );
+    
+    if (!response.ok) {
+      throw new Error('Geocoding failed');
+    }
+    
+    const data = await response.json();
+    
+    if (data && data.length > 0) {
+      return {
+        lat: parseFloat(data[0].lat),
+        lng: parseFloat(data[0].lon)
+      };
+    }
+    
+    return null;
+  } catch (error) {
+    console.error('Forward geocoding error:', error);
+    return null;
   }
 };
 
@@ -650,11 +684,36 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
         bacterialLeafBlight: [],
       };
 
-      snapshot.docs.forEach(docSnapshot => {
-        const data = docSnapshot.data();
-        
-        if (!data.latitude || !data.longitude) return;
+      const geocodePromises: Promise<void>[] = [];
+      const userScansCount: { [userId: string]: number } = {};
 
+      console.log('=== ALL SCANS FROM DATABASE ===');
+      snapshot.docs.forEach((docSnapshot, index) => {
+        const data = docSnapshot.data();
+        const docPath = docSnapshot.ref.path;
+        const userId = docPath.split('/')[1]; // Extract userId from path like "users/{userId}/scans/{scanId}"
+        
+        // Count scans per user
+        if (userId) {
+          userScansCount[userId] = (userScansCount[userId] || 0) + 1;
+        }
+        
+        console.log(`\nScan #${index + 1}:`, {
+          id: docSnapshot.id,
+          userId: userId,
+          path: docPath,
+          diseaseName: data.diseaseName,
+          severity: data.severity,
+          latitude: data.latitude,
+          longitude: data.longitude,
+          barangay: data.barangay,
+          status: data.status,
+          farmerName: data.farmerName,
+          damagePercentage: data.damagePercentage || data.damage_percentage,
+          dateScanned: data.datescanned || data.dateScanned,
+          fullData: data
+        });
+        
         const diseaseName = (data.diseaseName || '').toLowerCase().replace(/\s+/g, '');
         const severity = (data.severity || 'unknown').toLowerCase();
         
@@ -687,22 +746,70 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
         const rawDamage = (typeof data.damagePercentage !== 'undefined' ? data.damagePercentage : data.damage_percentage);
         const normalizedDamage = typeof rawDamage === 'number' ? `${rawDamage}` : (typeof rawDamage === 'string' ? rawDamage.trim() : undefined);
 
-        const locationData: LocationData = {
-          lat: data.latitude,
-          lng: data.longitude,
-          severity: severity,
-          barangay: data.barangay || 'Unknown',
-          damagePercentage: normalizedDamage,
-          status: normalizedStatus,
-          dateReported: new Date(dateScannedValue).toISOString(),
-          farmerName: data.farmerName || undefined,
-        };
-
-        locations[diseaseKey].push(locationData);
+        // If coordinates exist, use them directly
+        if (data.latitude && data.longitude) {
+          const locationData: LocationData = {
+            lat: data.latitude,
+            lng: data.longitude,
+            severity: severity,
+            barangay: data.barangay || 'Unknown',
+            damagePercentage: normalizedDamage,
+            status: normalizedStatus,
+            dateReported: new Date(dateScannedValue).toISOString(),
+            farmerName: data.farmerName || undefined,
+          };
+          locations[diseaseKey].push(locationData);
+        } 
+        // If no coordinates but barangay exists, geocode it
+        else if (data.barangay) {
+          const promise = forwardGeocode(data.barangay).then(coords => {
+            if (coords) {
+              const locationData: LocationData = {
+                lat: coords.lat,
+                lng: coords.lng,
+                severity: severity,
+                barangay: data.barangay || 'Unknown',
+                damagePercentage: normalizedDamage,
+                status: normalizedStatus,
+                dateReported: new Date(dateScannedValue).toISOString(),
+                farmerName: data.farmerName || undefined,
+              };
+              locations[diseaseKey].push(locationData);
+              console.log(`Geocoded ${data.barangay} to`, coords);
+            } else {
+              console.warn(`Could not geocode barangay: ${data.barangay}`);
+            }
+          });
+          geocodePromises.push(promise);
+        }
       });
 
+      // Wait for all geocoding to complete
+      await Promise.all(geocodePromises);
+
+      console.log('\n=== SCANS COUNT PER USER ===');
+      Object.entries(userScansCount).forEach(([userId, count]) => {
+        console.log(`User ${userId}: ${count} scans`);
+      });
+      console.log(`Total users with scans: ${Object.keys(userScansCount).length}`);
+      console.log(`Total scans across all users: ${snapshot.size}`);
+
+      console.log('\n=== PROCESSED LOCATIONS BY DISEASE ===');
+      console.log('Brown Spot:', locations.brownSpot.length, 'locations');
+      console.log('Sheath Blight:', locations.sheathBlight.length, 'locations');
+      console.log('Tungro:', locations.tungro.length, 'locations');
+      console.log('Leaf Blast:', locations.leafBlast.length, 'locations');
+      console.log('Bacterial Leaf Blight:', locations.bacterialLeafBlight.length, 'locations');
+      console.log('Total locations:', 
+        locations.brownSpot.length + 
+        locations.sheathBlight.length + 
+        locations.tungro.length + 
+        locations.leafBlast.length + 
+        locations.bacterialLeafBlight.length
+      );
+      console.log('Detailed locations:', locations);
+
       setDiseaseLocations(locations);
-      console.log('Processed locations:', locations);
     } catch (error) {
       console.error('Error fetching scans:', error);
     } finally {

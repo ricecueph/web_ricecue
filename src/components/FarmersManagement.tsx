@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Download, Eye, Trash2, Edit, Users, RefreshCw, ArrowUpDown, ArrowUp, ArrowDown, CheckCircle, XCircle, AlertCircle, X, FileDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Firestore, collection, getDocs, doc, deleteDoc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 interface Farmer {
   id: string;
@@ -561,6 +563,94 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
     }
   };
 
+  const handleExportToPDF = async () => {
+    const doc = new jsPDF();
+    const currentDate = new Date().toLocaleDateString();
+    const currentTime = new Date().toLocaleTimeString();
+    
+    // Add title
+    doc.setFontSize(18);
+    doc.setTextColor(40, 40, 40);
+    doc.text('Farmer Management Report', 14, 20);
+    
+    // Add metadata
+    doc.setFontSize(10);
+    doc.setTextColor(100, 100, 100);
+    doc.text(`Generated: ${currentDate} ${currentTime}`, 14, 28);
+    doc.text(`Filter: ${activeTab}`, 14, 33);
+    doc.text(`Total Records: ${filteredFarmers.length}`, 14, 38);
+    
+    // Prepare table data
+    const tableData = filteredFarmers.map(farmer => [
+      farmer.name,
+      farmer.age || 'N/A',
+      farmer.address,
+      farmer.mobileNumber || 'N/A',
+      farmer.landSize ? `${farmer.landSize} ha` : 'N/A',
+      DISPLAY_STATUS[farmer.status]
+    ]);
+    
+    // Add table
+    autoTable(doc, {
+      head: [['Name', 'Age', 'Barangay', 'Mobile No.', 'Land Size', 'Status']],
+      body: tableData,
+      startY: 45,
+      styles: {
+        fontSize: 8,
+        cellPadding: 3,
+      },
+      headStyles: {
+        fillColor: [34, 197, 94], // Green color
+        textColor: 255,
+        fontStyle: 'bold',
+      },
+      alternateRowStyles: {
+        fillColor: [245, 245, 245],
+      },
+      columnStyles: {
+        0: { cellWidth: 45 }, // Name
+        1: { cellWidth: 15 }, // Age
+        2: { cellWidth: 40 }, // Barangay
+        3: { cellWidth: 30 }, // Mobile
+        4: { cellWidth: 25 }, // Land Size
+        5: { cellWidth: 25 }, // Status
+      },
+      didDrawPage: (data) => {
+        // Footer
+        const pageCount = doc.getNumberOfPages();
+        doc.setFontSize(8);
+        doc.setTextColor(150);
+        doc.text(
+          `Page ${data.pageNumber} of ${pageCount}`,
+          doc.internal.pageSize.width / 2,
+          doc.internal.pageSize.height - 10,
+          { align: 'center' }
+        );
+      },
+    });
+    
+    // Save the PDF
+    const fileName = `${activeTab}_Farmers_Report_${new Date().toISOString().split('T')[0]}.pdf`;
+    doc.save(fileName);
+    setShowExportMenu(false);
+    
+    showToast(`Exported ${filteredFarmers.length} farmers to PDF successfully`, 'success');
+    
+    if (currentUser?.uid || currentUser?.id) {
+      await logAdminActivity(
+        db,
+        currentUser.uid || currentUser.id,
+        'Exported farmers data to PDF',
+        { 
+          count: filteredFarmers.length, 
+          filter: activeTab,
+          fileName,
+          timestamp: new Date().toISOString() 
+        }
+      );
+    }
+  };
+
   const handleViewFarmer = async (farmer: Farmer) => {
     setSelectedFarmer(farmer);
     setShowViewModal(true);
@@ -903,6 +993,17 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
                       <div>
                         <div className="font-medium">Export Data as Excel</div>
                         <div className="text-xs text-gray-500">Download all farmer records</div>
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={handleExportToPDF}
+                      className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                    >
+                      <FileDown className="w-4 h-4 text-red-600" />
+                      <div>
+                        <div className="font-medium">Export Data as PDF</div>
+                        <div className="text-xs text-gray-500">Download formatted report</div>
                       </div>
                     </button>
 
@@ -1409,7 +1510,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
         )}
       </div>
 
-      <style jsx>{`
+      <style>{`
         @keyframes slide-in {
           from {
             transform: translateX(100%);

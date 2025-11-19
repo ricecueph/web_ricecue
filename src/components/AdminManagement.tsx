@@ -3,6 +3,8 @@ import { Search, Download, Eye, Trash2, Edit, UserCog, RefreshCw, ArrowUpDown, A
 import * as XLSX from 'xlsx';
 import { Firestore, collection, getDocs, doc, deleteDoc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 interface Admin {
   id: string;
@@ -630,6 +632,94 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
     }
   };
 
+  const handleExportToPDF = async () => {
+    const doc = new jsPDF();
+    const currentDate = new Date().toLocaleDateString();
+    const currentTime = new Date().toLocaleTimeString();
+    
+    // Add title
+    doc.setFontSize(18);
+    doc.setTextColor(40, 40, 40);
+    doc.text('Administrator Management Report', 14, 20);
+    
+    // Add metadata
+    doc.setFontSize(10);
+    doc.setTextColor(100, 100, 100);
+    doc.text(`Generated: ${currentDate} ${currentTime}`, 14, 28);
+    doc.text(`Filter: ${activeTab}`, 14, 33);
+    doc.text(`Total Records: ${filteredAdmins.length}`, 14, 38);
+    
+    // Prepare table data
+    const tableData = filteredAdmins.map(admin => [
+      getFullName(admin),
+      admin.role === 'super_admin' ? 'Super Admin' : 'Admin',
+      admin.barangay || admin.homeAddress,
+      admin.mobileNumber,
+      admin.email,
+      admin.status
+    ]);
+    
+    // Add table
+    autoTable(doc, {
+      head: [['Name', 'Role', 'Barangay', 'Mobile No.', 'Email', 'Status']],
+      body: tableData,
+      startY: 45,
+      styles: {
+        fontSize: 8,
+        cellPadding: 3,
+      },
+      headStyles: {
+        fillColor: [34, 197, 94], // Green color
+        textColor: 255,
+        fontStyle: 'bold',
+      },
+      alternateRowStyles: {
+        fillColor: [245, 245, 245],
+      },
+      columnStyles: {
+        0: { cellWidth: 35 }, // Name
+        1: { cellWidth: 25 }, // Role
+        2: { cellWidth: 30 }, // Barangay
+        3: { cellWidth: 25 }, // Mobile
+        4: { cellWidth: 45 }, // Email
+        5: { cellWidth: 20 }, // Status
+      },
+      didDrawPage: (data) => {
+        // Footer
+        const pageCount = doc.getNumberOfPages();
+        doc.setFontSize(8);
+        doc.setTextColor(150);
+        doc.text(
+          `Page ${data.pageNumber} of ${pageCount}`,
+          doc.internal.pageSize.width / 2,
+          doc.internal.pageSize.height - 10,
+          { align: 'center' }
+        );
+      },
+    });
+    
+    // Save the PDF
+    const fileName = `${activeTab}_Admins_Report_${new Date().toISOString().split('T')[0]}.pdf`;
+    doc.save(fileName);
+    setShowExportMenu(false);
+    
+    showToast(`Exported ${filteredAdmins.length} administrators to PDF successfully`, 'success');
+    
+    if (currentUser?.uid || currentUser?.id) {
+      await logAdminActivity(
+        db,
+        currentUser.uid || currentUser.id,
+        'Exported admin data to PDF',
+        { 
+          count: filteredAdmins.length, 
+          filter: activeTab,
+          fileName,
+          timestamp: new Date().toISOString() 
+        }
+      );
+    }
+  };
+
   const handleViewAdmin = async (admin: Admin) => {
     setSelectedAdmin(admin);
     setShowViewModal(true);
@@ -981,6 +1071,18 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                         <div>
                           <div className="font-medium">Export Data as Excel</div>
                           <div className="text-xs text-gray-500">Download all admin records</div>
+                        </div>
+                      </button>
+                      
+                      {/* Export as PDF */}
+                      <button
+                        onClick={handleExportToPDF}
+                        className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                      >
+                        <FileDown className="w-4 h-4 text-red-600" />
+                        <div>
+                          <div className="font-medium">Export Data as PDF</div>
+                          <div className="text-xs text-gray-500">Download formatted report</div>
                         </div>
                       </button>
                       
