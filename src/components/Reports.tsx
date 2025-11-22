@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { TrendingUp, Download, Filter, X, Calendar, FileDown, ChevronDown, ChevronUp } from 'lucide-react';
 import * as Chart from 'chart.js';
-import { Firestore, collectionGroup, getDocs, query } from 'firebase/firestore';
+import { Firestore, collectionGroup, getDocs, query, doc, getDoc } from 'firebase/firestore';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -32,7 +32,7 @@ interface FilterState {
 }
 
 // Reverse geocoding function
-const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
+const reverseGeocode = async (lat: number, lng: number, fallbackBarangay?: string): Promise<string> => {
   try {
     const response = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
@@ -56,12 +56,13 @@ const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
                     address.hamlet || 
                     address.city_district ||
                     address.municipality ||
-                    'Unknown Location';
+                    fallbackBarangay ||
+                    '';
     
     return barangay;
   } catch (error) {
     console.error('Reverse geocoding error:', error);
-    return 'Location unavailable';
+    return fallbackBarangay || '';
   }
 };
 
@@ -73,6 +74,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
   const [scansData, setScansData] = useState<ScanData[]>([]);
   const [showFilterPanel, setShowFilterPanel] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
+  const [timePeriod, setTimePeriod] = useState<'day' | 'week' | 'month' | 'year'>('month');
   
   // Filter state
   const [filters, setFilters] = useState<FilterState>({
@@ -126,9 +128,16 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         return;
       }
 
-      // First pass: process basic data without geocoding
-      const basicScans: ScanData[] = snapshot.docs.map((docSnapshot) => {
+      // Cache for user barangays
+      const userBarangayCache: { [userId: string]: string } = {};
+
+      // First pass: process basic data and fetch user barangays if needed
+      const basicScans: ScanData[] = [];
+      
+      for (const docSnapshot of snapshot.docs) {
         const data = docSnapshot.data();
+        const docPath = docSnapshot.ref.path;
+        const userId = docPath.split('/')[1];
         
         let dateScannedValue = Date.now();
         if (data.datescanned) {
@@ -143,19 +152,36 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
           }
         }
 
+        // Fetch user barangay if scan doesn't have one
+        if (userId && !data.barangay && !userBarangayCache[userId]) {
+          try {
+            const userDocRef = doc(db, 'users', userId);
+            const userDoc = await getDoc(userDocRef);
+            if (userDoc.exists()) {
+              const userData = userDoc.data();
+              userBarangayCache[userId] = userData.barangay || '';
+            }
+          } catch (error) {
+            console.error(`Error fetching user data for ${userId}:`, error);
+          }
+        }
+
         const diseaseName = data.diseaseName || 'Unknown';
-        const locationName = data.barangay || 'Unknown';
+        const locationName = data.barangay || (userId ? userBarangayCache[userId] : null) || null;
         
-        return {
-          diseaseName: diseaseName,
-          severity: (data.severity || 'unknown').toLowerCase(),
-          status: (data.status || 'pending').toLowerCase(),
-          barangay: locationName,
-          dateScanned: dateScannedValue,
-          latitude: data.latitude || null,
-          longitude: data.longitude || null,
-        };
-      });
+        // Only include scans that have a barangay
+        if (locationName) {
+          basicScans.push({
+            diseaseName: diseaseName,
+            severity: (data.severity || 'unknown').toLowerCase(),
+            status: (data.status || 'pending').toLowerCase(),
+            barangay: locationName,
+            dateScanned: dateScannedValue,
+            latitude: data.latitude || null,
+            longitude: data.longitude || null,
+          });
+        }
+      }
 
       // Set basic data immediately for faster initial render
       setScansData(basicScans);
@@ -330,27 +356,71 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
 
   // Download as CSV
   const downloadCSV = () => {
-    const headers = ['Date Scanned', 'Disease Name', 'Severity', 'Status', 'Barangay', 'Latitude', 'Longitude'];
+    const currentDate = new Date();
+    const formattedDate = currentDate.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    const formattedTime = currentDate.toLocaleTimeString('en-US', { 
+      hour: '2-digit', 
+      minute: '2-digit',
+      hour12: true 
+    });
+    
+    // Professional CSV with metadata header
+    let csvContent = 'RiceCue - Rice Disease Detection System\n';
+    csvContent += 'Rice Disease Monitoring Report\n';
+    csvContent += `Generated: ${formattedDate} at ${formattedTime}\n`;
+    csvContent += `Report Period: ${timePeriod === 'day' ? 'Daily' : timePeriod === 'week' ? 'Weekly' : timePeriod === 'year' ? 'Yearly' : 'Monthly'}\n`;
+    csvContent += `Total Records: ${filteredScans.length}\n`;
+    
+    if (filters.startDate || filters.endDate) {
+      csvContent += `Date Filter: ${filters.startDate || 'Start'} to ${filters.endDate || 'End'}\n`;
+    }
+    
+    csvContent += '\n';
+    
+    // Data section
+    const headers = [
+      'Date Scanned',
+      'Disease Name',
+      'Severity Level',
+      'Case Status',
+      'Barangay/Location',
+      'Municipality',
+      'Province',
+      'Latitude',
+      'Longitude',
+      'Damage Percentage'
+    ];
+    
+    csvContent += headers.join(',') + '\n';
+    
     const csvData = filteredScans.map(scan => [
-      new Date(scan.dateScanned).toLocaleString(),
+      new Date(scan.dateScanned).toLocaleDateString('en-US', { 
+        year: 'numeric', 
+        month: 'short', 
+        day: '2-digit' 
+      }),
       scan.diseaseName,
-      scan.severity,
-      scan.status,
+      scan.severity.charAt(0).toUpperCase() + scan.severity.slice(1),
+      scan.status.charAt(0).toUpperCase() + scan.status.slice(1),
       scan.barangay || 'N/A',
+      'N/A', // Municipality placeholder
+      'N/A', // Province placeholder
       scan.latitude?.toFixed(6) || 'N/A',
-      scan.longitude?.toFixed(6) || 'N/A'
+      scan.longitude?.toFixed(6) || 'N/A',
+      'N/A' // Damage percentage placeholder
     ]);
     
-    const csvContent = [
-      headers.join(','),
-      ...csvData.map(row => row.map(cell => `"${cell}"`).join(','))
-    ].join('\n');
+    csvContent += csvData.map(row => row.map(cell => `"${cell}"`).join(',')).join('\n');
     
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
     link.setAttribute('href', url);
-    link.setAttribute('download', `Rice_Disease_Report_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `RiceCue_Disease_Report_${new Date().toISOString().split('T')[0]}.csv`);
     link.style.visibility = 'hidden';
     document.body.appendChild(link);
     link.click();
@@ -367,49 +437,122 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       const pdf = new jsPDF('p', 'mm', 'a4');
       const pageWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
-      let yOffset = 20;
+      let yOffset = 10;
 
-      // Title
-      pdf.setFontSize(20);
-      pdf.setTextColor(40, 40, 40);
-      pdf.text('Rice Disease Analytics Report', pageWidth / 2, yOffset, { align: 'center' });
-      yOffset += 10;
-
-      // Date range if filtered
+      // Professional Header with Logos
+      pdf.setFillColor(34, 197, 94); // Green color
+      pdf.rect(0, 0, pageWidth, 45, 'F');
+      
+      // Add RiceCue Logo (left side)
+      try {
+        const riceCueLogo = '/ricecue_logo.png';
+        pdf.addImage(riceCueLogo, 'PNG', 15, 8, 20, 20);
+      } catch (error) {
+        console.log('RiceCue logo not loaded');
+      }
+      
+      // Add CAO Logo (right side)
+      try {
+        const caoLogo = '/cao.png';
+        pdf.addImage(caoLogo, 'PNG', pageWidth - 35, 8, 20, 20);
+      } catch (error) {
+        console.log('CAO logo not loaded');
+      }
+      
+      // Center text
+      pdf.setFontSize(22);
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('RiceCue', pageWidth / 2, yOffset + 8, { align: 'center' });
+      
       pdf.setFontSize(10);
-      pdf.setTextColor(100, 100, 100);
-      const currentDate = new Date().toLocaleDateString();
-      const currentTime = new Date().toLocaleTimeString();
-      pdf.text(`Generated: ${currentDate} ${currentTime}`, pageWidth / 2, yOffset, { align: 'center' });
+      pdf.setFont('helvetica', 'normal');
+      pdf.text('Rice Disease Detection & Monitoring System', pageWidth / 2, yOffset + 14, { align: 'center' });
+      
+      pdf.setFontSize(9);
+      pdf.text('City Agriculture Office', pageWidth / 2, yOffset + 19, { align: 'center' });
+      
+      yOffset += 24;
+      
+      pdf.setFontSize(14);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('COMPREHENSIVE DISEASE ANALYSIS REPORT', pageWidth / 2, yOffset, { align: 'center' });
+      
+      yOffset = 50;
+
+      // Report metadata box (more compact)
+      pdf.setFillColor(248, 250, 252);
+      pdf.rect(15, yOffset, pageWidth - 30, 18, 'F');
+      pdf.setDrawColor(220, 220, 220);
+      pdf.setLineWidth(0.5);
+      pdf.rect(15, yOffset, pageWidth - 30, 18);
+      
+      pdf.setFontSize(8);
+      pdf.setTextColor(60, 60, 60);
+      pdf.setFont('helvetica', 'normal');
+      
+      const currentDate = new Date();
+      const formattedDate = currentDate.toLocaleDateString('en-US', { 
+        year: 'numeric', 
+        month: 'long', 
+        day: 'numeric' 
+      });
+      const formattedTime = currentDate.toLocaleTimeString('en-US', { 
+        hour: '2-digit', 
+        minute: '2-digit',
+        hour12: true 
+      });
+      
+      pdf.text(`Report Generated: ${formattedDate} at ${formattedTime}`, 20, yOffset + 5);
+      pdf.text(`Analysis Period: ${timePeriod === 'day' ? 'Last 30 Days' : timePeriod === 'week' ? 'Last 12 Weeks' : timePeriod === 'year' ? 'Last 5 Years' : 'Last 12 Months'}`, 20, yOffset + 10);
       yOffset += 5;
       
       if (filters.startDate || filters.endDate) {
-        const dateText = `Date Range: ${filters.startDate || 'Start'} to ${filters.endDate || 'End'}`;
-        pdf.text(dateText, pageWidth / 2, yOffset, { align: 'center' });
-        yOffset += 10;
-      } else {
-        yOffset += 5;
+        pdf.text(`Custom Date Filter: ${filters.startDate || 'Start'} to ${filters.endDate || 'End'}`, 20, yOffset + 11);
+        yOffset += 6;
       }
-
-      // Summary stats (exclude Healthy)
-      pdf.setFontSize(10);
-      const totalDiseasedScans = filteredScans.filter(s => s.diseaseName !== 'Healthy').length;
-      const uniqueDiseasesNonHealthy = Array.from(new Set(
-        filteredScans.filter(s => s.diseaseName && s.diseaseName !== 'Healthy').map(s => s.diseaseName as string)
-      )).length;
-      pdf.text(`Total Diseased Scans: ${totalDiseasedScans}`, 15, yOffset);
-      yOffset += 6;
-      pdf.text(`Total Disease Types: ${uniqueDiseasesNonHealthy}`, 15, yOffset);
-      yOffset += 6;
       
-      const caseStatusData = getCaseStatusData();
-      pdf.text(`Pending Cases: ${caseStatusData.find(d => d.label === 'Pending')?.value || 0}`, 15, yOffset);
-      yOffset += 6;
-      pdf.text(`Treated Cases: ${caseStatusData.find(d => d.label === 'Treated')?.value || 0}`, 15, yOffset);
-      yOffset += 15;
+      yOffset += 20;
 
-      // Function to add chart to PDF
-      const addChartToPDF = (canvas: HTMLCanvasElement | null, title: string) => {
+      // Executive Summary Section (more compact)
+      pdf.setFillColor(34, 197, 94);
+      pdf.rect(15, yOffset, 3, 6, 'F');
+      pdf.setFontSize(12);
+      pdf.setTextColor(40, 40, 40);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('EXECUTIVE SUMMARY', 20, yOffset + 4);
+      yOffset += 10;
+      
+      // Summary stats in a professional grid
+      const totalDiseasedScans = filteredScans.filter(s => s.diseaseName !== 'Healthy').length;
+      const caseStatusData = getCaseStatusData();
+      
+      const summaryData = [
+        ['Total Disease Cases', totalDiseasedScans.toString()],
+        ['Pending Cases', (caseStatusData.find(d => d.label === 'Pending')?.value || 0).toString()],
+        ['Treated Cases', (caseStatusData.find(d => d.label === 'Treated')?.value || 0).toString()],
+        ['Archived Cases', (caseStatusData.find(d => d.label === 'Archived')?.value || 0).toString()]
+      ];
+      
+      autoTable(pdf, {
+        body: summaryData,
+        startY: yOffset,
+        theme: 'plain',
+        styles: {
+          fontSize: 9,
+          cellPadding: 2.5,
+        },
+        columnStyles: {
+          0: { fontStyle: 'bold', textColor: [60, 60, 60], cellWidth: 55 },
+          1: { textColor: [34, 197, 94], fontStyle: 'bold', halign: 'right', cellWidth: 25 }
+        },
+        margin: { left: 20, right: 20 },
+      });
+      
+      yOffset = (pdf as any).lastAutoTable.finalY + 15;
+
+      // Function to add chart to PDF with professional styling (smaller size)
+      const addChartToPDF = (canvas: HTMLCanvasElement | null, title: string, sectionNumber?: number) => {
         if (!canvas) {
           console.warn(`Canvas for ${title} not found`);
           return;
@@ -417,100 +560,156 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         
         try {
           const imgData = canvas.toDataURL('image/png', 1.0);
-          const imgWidth = pageWidth - 30;
-          const imgHeight = (canvas.height * imgWidth) / canvas.width;
+          // Reduced chart size for better fit
+          const imgWidth = pageWidth - 40;
+          const maxHeight = 85; // Maximum height for charts
+          let imgHeight = (canvas.height * imgWidth) / canvas.width;
           
-          // Check if we need a new page
-          if (yOffset + imgHeight + 20 > pageHeight) {
-            pdf.addPage();
-            yOffset = 20;
+          // Scale down if too tall
+          if (imgHeight > maxHeight) {
+            const scale = maxHeight / imgHeight;
+            imgHeight = maxHeight;
+            const newWidth = imgWidth * scale;
+            const xOffset = 15 + (imgWidth - newWidth) / 2;
+            
+            // Check if we need a new page
+            if (yOffset + imgHeight + 20 > pageHeight - 25) {
+              pdf.addPage();
+              yOffset = 20;
+            }
+            
+            // Section header with accent bar
+            pdf.setFillColor(34, 197, 94);
+            pdf.rect(15, yOffset, 3, 6, 'F');
+            pdf.setFontSize(11);
+            pdf.setTextColor(40, 40, 40);
+            pdf.setFont('helvetica', 'bold');
+            const displayTitle = sectionNumber ? `${sectionNumber}. ${title}` : title;
+            pdf.text(displayTitle, 20, yOffset + 4);
+            yOffset += 10;
+            
+            // Add chart with subtle border
+            pdf.setDrawColor(230, 230, 230);
+            pdf.setLineWidth(0.5);
+            pdf.rect(xOffset, yOffset, newWidth, imgHeight);
+            pdf.addImage(imgData, 'PNG', xOffset, yOffset, newWidth, imgHeight);
+            yOffset += imgHeight + 12;
+          } else {
+            // Check if we need a new page
+            if (yOffset + imgHeight + 20 > pageHeight - 25) {
+              pdf.addPage();
+              yOffset = 20;
+            }
+            
+            // Section header with accent bar
+            pdf.setFillColor(34, 197, 94);
+            pdf.rect(15, yOffset, 3, 6, 'F');
+            pdf.setFontSize(11);
+            pdf.setTextColor(40, 40, 40);
+            pdf.setFont('helvetica', 'bold');
+            const displayTitle = sectionNumber ? `${sectionNumber}. ${title}` : title;
+            pdf.text(displayTitle, 20, yOffset + 4);
+            yOffset += 10;
+            
+            // Add chart with subtle border
+            pdf.setDrawColor(230, 230, 230);
+            pdf.setLineWidth(0.5);
+            pdf.rect(20, yOffset, imgWidth, imgHeight);
+            pdf.addImage(imgData, 'PNG', 20, yOffset, imgWidth, imgHeight);
+            yOffset += imgHeight + 12;
           }
-          
-          pdf.setFontSize(12);
-          pdf.setTextColor(40, 40, 40);
-          pdf.text(title, 15, yOffset);
-          yOffset += 10;
-          
-          pdf.addImage(imgData, 'PNG', 15, yOffset, imgWidth, imgHeight);
-          yOffset += imgHeight + 15;
         } catch (error) {
           console.error(`Error adding chart ${title}:`, error);
         }
       };
 
-      // Add all charts
+      // Add all charts with section numbers
       console.log('Adding charts to PDF...');
-      addChartToPDF(barChartRef.current, 'Monthly Disease Distribution');
+      addChartToPDF(barChartRef.current, `${timePeriod === 'day' ? 'Daily' : timePeriod === 'week' ? 'Weekly' : timePeriod === 'year' ? 'Yearly' : 'Monthly'} Disease Distribution`, 1);
       
-      // Add pie chart with smaller size
+      // Add pie chart with colored legend
       if (pieChartRef.current) {
         try {
           const imgData = pieChartRef.current.toDataURL('image/png', 1.0);
-          const imgWidth = 80; // Smaller width for pie chart
+          const imgWidth = 70; // Compact size for pie chart
           const imgHeight = (pieChartRef.current.height * imgWidth) / pieChartRef.current.width;
           
           // Check if we need a new page
-          if (yOffset + imgHeight + 20 > pageHeight) {
+          if (yOffset + Math.max(imgHeight, 40) + 20 > pageHeight - 25) {
             pdf.addPage();
             yOffset = 20;
           }
           
-          pdf.setFontSize(12);
+          // Section header with accent bar
+          pdf.setFillColor(34, 197, 94);
+          pdf.rect(15, yOffset, 3, 6, 'F');
+          pdf.setFontSize(11);
           pdf.setTextColor(40, 40, 40);
-          pdf.text('Case Status Breakdown', 15, yOffset);
+          pdf.setFont('helvetica', 'bold');
+          pdf.text('2. Case Status Breakdown', 20, yOffset + 4);
           yOffset += 10;
           
-          // Center the smaller pie chart
-          const xOffset = (pageWidth - imgWidth) / 2;
-          pdf.addImage(imgData, 'PNG', xOffset, yOffset, imgWidth, imgHeight);
-          yOffset += imgHeight + 10;
+          const startY = yOffset;
           
-          // Add case status table below the pie chart
-          const statusTableData = caseStatusData.map(status => [
-            status.label,
-            status.value.toString(),
-            `${Math.round((status.value / (caseStatusData.reduce((sum, item) => sum + item.value, 0) || 1)) * 100)}%`
-          ]);
+          // Add pie chart on the left
+          const chartX = 25;
+          pdf.addImage(imgData, 'PNG', chartX, yOffset, imgWidth, imgHeight);
           
-          autoTable(pdf, {
-            head: [['Status', 'Count', 'Percentage']],
-            body: statusTableData,
-            startY: yOffset,
-            theme: 'grid',
-            headStyles: {
-              fillColor: [34, 197, 94],
-              textColor: 255,
-              fontStyle: 'bold',
-            },
-            styles: {
-              fontSize: 10,
-              cellPadding: 3,
-              halign: 'center',
-            },
-            alternateRowStyles: {
-              fillColor: [245, 245, 245],
-            },
-            margin: { left: (pageWidth - 120) / 2, right: (pageWidth - 120) / 2 },
+          // Add colored legend on the right
+          const legendX = chartX + imgWidth + 15;
+          let legendY = yOffset + 5;
+          
+          pdf.setFontSize(9);
+          pdf.setFont('helvetica', 'normal');
+          
+          caseStatusData.forEach((status) => {
+            // Color box
+            const color = status.color;
+            let r = 0, g = 0, b = 0;
+            
+            // Parse hex color to RGB
+            if (color.startsWith('#')) {
+              r = parseInt(color.slice(1, 3), 16);
+              g = parseInt(color.slice(3, 5), 16);
+              b = parseInt(color.slice(5, 7), 16);
+            }
+            
+            pdf.setFillColor(r, g, b);
+            pdf.rect(legendX, legendY - 2, 4, 4, 'F');
+            
+            // Label and value
+            pdf.setTextColor(60, 60, 60);
+            pdf.setFont('helvetica', 'bold');
+            pdf.text(status.label, legendX + 6, legendY + 1);
+            
+            pdf.setFont('helvetica', 'normal');
+            const percentage = Math.round((status.value / (caseStatusData.reduce((sum, item) => sum + item.value, 0) || 1)) * 100);
+            pdf.text(`${status.value} (${percentage}%)`, legendX + 6, legendY + 6);
+            
+            legendY += 12;
           });
           
-          yOffset = (pdf as any).lastAutoTable.finalY + 15;
+          yOffset = startY + Math.max(imgHeight, legendY - startY) + 12;
         } catch (error) {
           console.error('Error adding pie chart:', error);
         }
       }
       
-      addChartToPDF(lineChartRef.current, 'Disease Trends Over Time');
-      addChartToPDF(radarChartRef.current, 'System Performance Metrics');
-      addChartToPDF(areaChartRef.current, 'Total Scanned Diseases');
+      addChartToPDF(lineChartRef.current, 'Disease Trends Over Time', 3);
+      addChartToPDF(radarChartRef.current, 'System Performance Metrics', 4);
+      addChartToPDF(areaChartRef.current, 'Total Scanned Diseases', 5);
 
-      // Add summary data tables
+      // Add summary data tables on new page
       pdf.addPage();
       yOffset = 20;
       
-      // Disease Distribution Table
-      pdf.setFontSize(14);
+      // Disease Distribution Table with professional header
+      pdf.setFillColor(34, 197, 94);
+      pdf.rect(15, yOffset, 3, 6, 'F');
+      pdf.setFontSize(11);
       pdf.setTextColor(40, 40, 40);
-      pdf.text('Disease Distribution Summary', 15, yOffset);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('6. Disease Distribution Summary', 20, yOffset + 4);
       yOffset += 10;
       
       const diseaseData = getDiseaseData();
@@ -530,26 +729,30 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
           fillColor: [34, 197, 94],
           textColor: 255,
           fontStyle: 'bold',
+          fontSize: 9,
         },
         styles: {
-          fontSize: 10,
-          cellPadding: 3,
+          fontSize: 9,
+          cellPadding: 2.5,
         },
         alternateRowStyles: {
-          fillColor: [245, 245, 245],
+          fillColor: [248, 250, 252],
         },
       });
       
-      yOffset = (pdf as any).lastAutoTable.finalY + 15;
+      yOffset = (pdf as any).lastAutoTable.finalY + 12;
       
       // High-Risk Areas Table
-      if (yOffset > pageHeight - 60) {
+      if (yOffset > pageHeight - 50) {
         pdf.addPage();
         yOffset = 20;
       }
       
-      pdf.setFontSize(14);
-      pdf.text('High-Risk Areas (GPS-based)', 15, yOffset);
+      pdf.setFillColor(34, 197, 94);
+      pdf.rect(15, yOffset, 3, 6, 'F');
+      pdf.setFontSize(11);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('7. High-Risk Areas (Top 10)', 20, yOffset + 4);
       yOffset += 10;
       
       const barangayData = getBarangayData();
@@ -568,33 +771,43 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
           fillColor: [239, 68, 68],
           textColor: 255,
           fontStyle: 'bold',
+          fontSize: 9,
         },
         styles: {
-          fontSize: 10,
-          cellPadding: 3,
+          fontSize: 9,
+          cellPadding: 2.5,
         },
         alternateRowStyles: {
-          fillColor: [245, 245, 245],
+          fillColor: [254, 242, 242],
         },
       });
       
       yOffset = (pdf as any).lastAutoTable.finalY + 15;
 
-      // Add footer to all pages
+      // Add professional footer to all pages
       const pageCount = pdf.getNumberOfPages();
       for (let i = 1; i <= pageCount; i++) {
         pdf.setPage(i);
+        
+        // Footer line
+        pdf.setDrawColor(200, 200, 200);
+        pdf.line(15, pageHeight - 15, pageWidth - 15, pageHeight - 15);
+        
+        // Footer text
         pdf.setFontSize(8);
-        pdf.setTextColor(150);
+        pdf.setTextColor(120, 120, 120);
+        pdf.setFont('helvetica', 'normal');
+        pdf.text('RiceCue - Rice Disease Detection System', 15, pageHeight - 10);
         pdf.text(
           `Page ${i} of ${pageCount}`,
           pageWidth / 2,
           pageHeight - 10,
           { align: 'center' }
         );
+        pdf.text(formattedDate, pageWidth - 15, pageHeight - 10, { align: 'right' });
       }
 
-      pdf.save(`Rice_Disease_Analytics_Report_${new Date().toISOString().split('T')[0]}.pdf`);
+      pdf.save(`RiceCue_Comprehensive_Report_${new Date().toISOString().split('T')[0]}.pdf`);
       setShowDownloadMenu(false);
     } catch (error) {
       console.error('Error generating PDF:', error);
@@ -608,34 +821,83 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
     const totalDiseased = filteredScans.filter(s => s.diseaseName !== 'Healthy').length || 0;
     const barangayData = getBarangayData();
     const caseStatusData = getCaseStatusData();
+    const radarData = getRadarData();
     
-    let csvContent = 'Rice Disease Summary Report\n';
-    csvContent += `Generated: ${new Date().toLocaleString()}\n\n`;
+    const currentDate = new Date();
+    const formattedDate = currentDate.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    const formattedTime = currentDate.toLocaleTimeString('en-US', { 
+      hour: '2-digit', 
+      minute: '2-digit',
+      hour12: true 
+    });
     
-    csvContent += 'Disease Distribution\n';
-    csvContent += 'Disease Name,Percentage,Count\n';
+    let csvContent = '═══════════════════════════════════════════════════════════\n';
+    csvContent += 'RiceCue - Rice Disease Detection System\n';
+    csvContent += 'EXECUTIVE SUMMARY REPORT\n';
+    csvContent += '═══════════════════════════════════════════════════════════\n\n';
+    
+    csvContent += `Report Generated: ${formattedDate} at ${formattedTime}\n`;
+    csvContent += `Analysis Period: ${timePeriod === 'day' ? 'Last 30 Days' : timePeriod === 'week' ? 'Last 12 Weeks' : timePeriod === 'year' ? 'Last 5 Years' : 'Last 12 Months'}\n`;
+    csvContent += `Total Disease Cases Analyzed: ${totalDiseased}\n`;
+    
+    if (filters.startDate || filters.endDate) {
+      csvContent += `Custom Date Range: ${filters.startDate || 'Start'} to ${filters.endDate || 'End'}\n`;
+    }
+    
+    csvContent += '\n───────────────────────────────────────────────────────────\n';
+    csvContent += '1. DISEASE DISTRIBUTION ANALYSIS\n';
+    csvContent += '───────────────────────────────────────────────────────────\n\n';
+    csvContent += 'Disease Name,Percentage,Case Count,Risk Level\n';
     diseaseData.forEach(d => {
       const count = Math.round((d.percentage / 100) * totalDiseased);
-      csvContent += `"${d.name}",${d.percentage}%,${count}\n`;
+      const riskLevel = d.percentage > 30 ? 'High' : d.percentage > 15 ? 'Medium' : 'Low';
+      csvContent += `"${d.name}",${d.percentage}%,${count},${riskLevel}\n`;
     });
     
-    csvContent += '\nCase Status Breakdown\n';
-    csvContent += 'Status,Count\n';
+    csvContent += '\n───────────────────────────────────────────────────────────\n';
+    csvContent += '2. CASE STATUS BREAKDOWN\n';
+    csvContent += '───────────────────────────────────────────────────────────\n\n';
+    csvContent += 'Status,Count,Percentage\n';
+    const totalCases = caseStatusData.reduce((sum, item) => sum + item.value, 0) || 1;
     caseStatusData.forEach(d => {
-      csvContent += `"${d.label}",${d.value}\n`;
+      const percentage = Math.round((d.value / totalCases) * 100);
+      csvContent += `"${d.label}",${d.value},${percentage}%\n`;
     });
     
-    csvContent += '\nHigh-Risk Areas\n';
-    csvContent += 'Barangay,Percentage\n';
-    barangayData.forEach(d => {
-      csvContent += `"${d.name}",${d.percentage}%\n`;
+    csvContent += '\n───────────────────────────────────────────────────────────\n';
+    csvContent += '3. HIGH-RISK AREAS (TOP 10)\n';
+    csvContent += '───────────────────────────────────────────────────────────\n\n';
+    csvContent += 'Rank,Barangay,Infection Rate,Priority Level\n';
+    barangayData.slice(0, 10).forEach((d, index) => {
+      const priority = d.percentage > 20 ? 'Critical' : d.percentage > 10 ? 'High' : 'Moderate';
+      csvContent += `${index + 1},"${d.name}",${d.percentage}%,${priority}\n`;
     });
+    
+    csvContent += '\n───────────────────────────────────────────────────────────\n';
+    csvContent += '4. SYSTEM PERFORMANCE METRICS\n';
+    csvContent += '───────────────────────────────────────────────────────────\n\n';
+    csvContent += 'Metric,Score (out of 100),Performance Rating\n';
+    radarData.labels.forEach((label, index) => {
+      const score = radarData.data[index];
+      const rating = score >= 80 ? 'Excellent' : score >= 60 ? 'Good' : score >= 40 ? 'Fair' : 'Needs Improvement';
+      csvContent += `"${label}",${score},${rating}\n`;
+    });
+    
+    csvContent += '\n═══════════════════════════════════════════════════════════\n';
+    csvContent += 'END OF REPORT\n';
+    csvContent += '═══════════════════════════════════════════════════════════\n';
+    csvContent += '\nNote: This report is generated automatically by RiceCue System.\n';
+    csvContent += 'For inquiries, please contact your system administrator.\n';
     
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
     link.setAttribute('href', url);
-    link.setAttribute('download', `Rice_Disease_Summary_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `RiceCue_Executive_Summary_${new Date().toISOString().split('T')[0]}.csv`);
     link.style.visibility = 'hidden';
     document.body.appendChild(link);
     link.click();
@@ -695,11 +957,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
     const barangayCounts: { [key: string]: number } = {};
     
     filteredScans.forEach(scan => {
-      if (scan.barangay && 
-          scan.diseaseName !== 'Healthy' &&
-          scan.barangay !== 'Unknown' &&
-          scan.barangay !== 'Unknown Location' &&
-          scan.barangay !== 'Location unavailable') {
+      if (scan.barangay && scan.diseaseName !== 'Healthy') {
         barangayCounts[scan.barangay] = (barangayCounts[scan.barangay] || 0) + 1;
       }
     });
@@ -714,32 +972,98 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       .sort((a, b) => b.percentage - a.percentage);
   };
 
-  // Calculate monthly disease distribution from filtered scans
-  const getMonthlyData = () => {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const diseases = ['Bacterial Leaf Blight', 'Brown Spot', 'Tungro', 'Sheath Blight', 'Rice Blast'];
+  // Helper function to get time period labels and data structure
+  const getTimePeriodStructure = () => {
+    const currentDate = new Date();
+    const currentYear = currentDate.getFullYear();
     
-    const monthlyData: { [disease: string]: number[] } = {};
+    if (timePeriod === 'day') {
+      // Last 30 days
+      const labels: string[] = [];
+      for (let i = 29; i >= 0; i--) {
+        const date = new Date(currentDate);
+        date.setDate(date.getDate() - i);
+        labels.push(`${date.getMonth() + 1}/${date.getDate()}`);
+      }
+      return { labels, periods: 30 };
+    } else if (timePeriod === 'week') {
+      // Last 12 weeks
+      const labels: string[] = [];
+      for (let i = 11; i >= 0; i--) {
+        const weekDate = new Date(currentDate);
+        weekDate.setDate(weekDate.getDate() - (i * 7));
+        const weekNum = Math.ceil((weekDate.getDate() + new Date(weekDate.getFullYear(), weekDate.getMonth(), 1).getDay()) / 7);
+        labels.push(`W${weekNum}`);
+      }
+      return { labels, periods: 12 };
+    } else if (timePeriod === 'year') {
+      // Last 5 years
+      const labels: string[] = [];
+      for (let i = 4; i >= 0; i--) {
+        labels.push((currentYear - i).toString());
+      }
+      return { labels, periods: 5 };
+    } else {
+      // Default: months
+      return { 
+        labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+        periods: 12 
+      };
+    }
+  };
+
+  // Helper function to get period index for a date
+  const getPeriodIndex = (date: Date) => {
+    const currentDate = new Date();
+    const currentYear = currentDate.getFullYear();
+    
+    if (timePeriod === 'day') {
+      // Calculate days back from current day
+      const diffTime = currentDate.getTime() - date.getTime();
+      const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+      return 29 - diffDays; // Reverse index (most recent = 29)
+    } else if (timePeriod === 'week') {
+      // Calculate weeks back from current week
+      const diffTime = currentDate.getTime() - date.getTime();
+      const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+      const weeksBack = Math.floor(diffDays / 7);
+      return 11 - weeksBack; // Reverse index (most recent = 11)
+    } else if (timePeriod === 'year') {
+      const year = date.getFullYear();
+      const yearIndex = 4 - (currentYear - year);
+      return yearIndex;
+    } else {
+      // Month
+      return date.getMonth();
+    }
+  };
+
+  // Calculate disease distribution by time period from filtered scans
+  const getMonthlyData = () => {
+    const diseases = ['Bacterial Leaf Blight', 'Brown Spot', 'Tungro', 'Sheath Blight', 'Rice Blast'];
+    const { labels, periods } = getTimePeriodStructure();
+    
+    const periodData: { [disease: string]: number[] } = {};
     diseases.forEach(disease => {
-      monthlyData[disease] = new Array(12).fill(0);
+      periodData[disease] = new Array(periods).fill(0);
     });
 
     filteredScans.forEach(scan => {
       if (scan.diseaseName !== 'Healthy') {
         const date = new Date(scan.dateScanned);
-        const month = date.getMonth();
+        const periodIndex = getPeriodIndex(date);
         
-        if (monthlyData[scan.diseaseName]) {
-          monthlyData[scan.diseaseName][month]++;
+        if (periodData[scan.diseaseName] && periodIndex >= 0 && periodIndex < periods) {
+          periodData[scan.diseaseName][periodIndex]++;
         }
       }
     });
 
     return {
-      labels: months,
+      labels,
       datasets: diseases.map(disease => ({
         label: disease,
-        data: monthlyData[disease],
+        data: periodData[disease],
         backgroundColor: diseaseColors[disease],
       }))
     };
@@ -747,30 +1071,30 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
 
   // Calculate line chart data from filtered scans
   const getLineChartData = () => {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const diseases = ['Bacterial Leaf Blight', 'Brown Spot', 'Tungro', 'Sheath Blight', 'Rice Blast'];
+    const { labels, periods } = getTimePeriodStructure();
     
-    const monthlyData: { [disease: string]: number[] } = {};
+    const periodData: { [disease: string]: number[] } = {};
     diseases.forEach(disease => {
-      monthlyData[disease] = new Array(12).fill(0);
+      periodData[disease] = new Array(periods).fill(0);
     });
 
     filteredScans.forEach(scan => {
       if (scan.diseaseName !== 'Healthy') {
         const date = new Date(scan.dateScanned);
-        const month = date.getMonth();
+        const periodIndex = getPeriodIndex(date);
         
-        if (monthlyData[scan.diseaseName]) {
-          monthlyData[scan.diseaseName][month]++;
+        if (periodData[scan.diseaseName] && periodIndex >= 0 && periodIndex < periods) {
+          periodData[scan.diseaseName][periodIndex]++;
         }
       }
     });
 
     return {
-      labels: months,
+      labels,
       datasets: diseases.map(disease => ({
         label: disease,
-        data: monthlyData[disease],
+        data: periodData[disease],
         borderColor: diseaseColors[disease],
         backgroundColor: diseaseColors[disease] + '1A',
         tension: 0.4,
@@ -786,22 +1110,25 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
 
   // Calculate area chart data from filtered scans
   const getAreaChartData = () => {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const monthlyCounts = new Array(12).fill(0);
+    const { labels, periods } = getTimePeriodStructure();
+    const periodCounts = new Array(periods).fill(0);
 
     filteredScans.forEach(scan => {
       if (scan.diseaseName !== 'Healthy') {
         const date = new Date(scan.dateScanned);
-        const month = date.getMonth();
-        monthlyCounts[month]++;
+        const periodIndex = getPeriodIndex(date);
+        
+        if (periodIndex >= 0 && periodIndex < periods) {
+          periodCounts[periodIndex]++;
+        }
       }
     });
 
     return {
-      labels: months,
+      labels,
       datasets: [{
         label: 'Total Scanned Diseases',
-        data: monthlyCounts,
+        data: periodCounts,
         borderColor: '#4DB6AC',
         backgroundColor: 'rgba(77, 182, 172, 0.6)',
         tension: 0.4,
@@ -861,7 +1188,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
     }).length;
     
     const completeDataScans = baseScans.filter(s => 
-      s.latitude && s.longitude && s.barangay && s.barangay !== 'Unknown'
+      s.latitude && s.longitude && s.barangay
     ).length;
     
     const dataCompleteness = total > 0 ? (completeDataScans / total) * 50 : 0;
@@ -1232,7 +1559,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       if (lineChartInstance.current) lineChartInstance.current.destroy();
       if (areaChartInstance.current) areaChartInstance.current.destroy();
     };
-  }, [loading, filteredScans]);
+  }, [loading, filteredScans, timePeriod]);
 
   if (loading) {
     return (
@@ -1243,7 +1570,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
               <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 text-white animate-pulse" />
             </div>
             <div>
-              <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">Reports and Analytics</h1>
+              <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">Reports</h1>
               <p className="text-sm sm:text-base text-gray-600">
                 {geocodingProgress > 0 ? `Processing locations... ${geocodingProgress}%` : 'Loading data...'}
               </p>
@@ -1287,117 +1614,167 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
           </div>
           <div>
-            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">Reports and Analytics</h1>
-            <p className="text-sm sm:text-base text-gray-600">Comprehensive analytics dashboard for rice disease monitoring</p>
+            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">Reports</h1>
+            <p className="text-sm sm:text-base text-gray-600">Comprehensive reports dashboard for rice disease monitoring</p>
           </div>
         </div>
         <div className="h-1 bg-gradient-to-r from-green-500 via-orange-500 to-green-500 rounded-full"></div>
       </div>
 
       {/* Filter and Export Controls */}
-      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-4 flex flex-row flex-wrap items-center justify-between gap-3">
-        {/* Advanced Filter Button */}
-        <button
-          onClick={() => setShowFilterPanel(!showFilterPanel)}
-          className={`flex items-center gap-2 px-5 py-2 rounded-xl font-medium text-sm transition-all duration-200 ${
-            hasActiveFilters()
-              ? 'bg-gradient-to-r from-green-500 to-green-600 text-white shadow-md'
-              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-          }`}
-        >
-          <Filter className="w-4 h-4" />
-          <span>Advanced Filters</span>
-          {showFilterPanel ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          {hasActiveFilters() && (
-            <span className="bg-white text-green-600 rounded-full px-2 py-0.5 text-xs font-bold ml-1">
-              Active
-            </span>
-          )}
-        </button>
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-4">
+        {/* Top Row: Time Period Selector */}
+        <div className="flex flex-col lg:flex-row flex-wrap items-stretch lg:items-center justify-between gap-3 mb-4">
+          {/* Time Period Selector */}
+          <div className="flex items-center gap-2 bg-gray-100 rounded-xl p-1 w-full lg:w-auto">
+            <button
+              onClick={() => setTimePeriod('day')}
+              className={`flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 ${
+                timePeriod === 'day'
+                  ? 'bg-white text-green-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-800'
+              }`}
+            >
+              Daily
+            </button>
+            <button
+              onClick={() => setTimePeriod('week')}
+              className={`flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 ${
+                timePeriod === 'week'
+                  ? 'bg-white text-green-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-800'
+              }`}
+            >
+              Weekly
+            </button>
+            <button
+              onClick={() => setTimePeriod('month')}
+              className={`flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 ${
+                timePeriod === 'month'
+                  ? 'bg-white text-green-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-800'
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              onClick={() => setTimePeriod('year')}
+              className={`flex-1 lg:flex-none px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 ${
+                timePeriod === 'year'
+                  ? 'bg-white text-green-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-800'
+              }`}
+            >
+              Yearly
+            </button>
+          </div>
+        </div>
 
-        {/* Export Download Button */}
-        <div className="relative">
+        {/* Bottom Row: Advanced Filters and Export */}
+        <div className="flex flex-row flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-200">
+          {/* Advanced Filter Button */}
           <button
-            onClick={() => setShowDownloadMenu(!showDownloadMenu)}
-            className="bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white px-6 py-2 rounded-xl text-sm font-medium flex items-center justify-center gap-2 shadow-md transition-all duration-200"
+            onClick={() => setShowFilterPanel(!showFilterPanel)}
+            className={`flex items-center justify-center gap-2 px-4 sm:px-5 py-2 rounded-xl font-medium text-xs sm:text-sm transition-all duration-200 ${
+              hasActiveFilters()
+                ? 'bg-gradient-to-r from-green-500 to-green-600 text-white shadow-md'
+                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+            }`}
           >
-            <Download className="w-4 h-4" />
-            Export
+            <Filter className="w-4 h-4" />
+            <span>Advanced Filters</span>
+            {showFilterPanel ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            {hasActiveFilters() && (
+              <span className="bg-white text-green-600 rounded-full px-2 py-0.5 text-xs font-bold ml-1">
+                Active
+              </span>
+            )}
           </button>
 
-          {/* Download Menu Dropdown */}
-          {showDownloadMenu && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
-              <div className="py-2">
-                <button
-                  onClick={downloadCSV}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
-                >
-                  <FileDown className="w-4 h-4 text-green-600" />
-                  <div>
-                    <div className="font-medium">Export Data as CSV</div>
-                    <div className="text-xs text-gray-500">Download all scan records</div>
-                  </div>
-                </button>
-                
-                <button
-                  onClick={downloadSummaryCSV}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
-                >
-                  <FileDown className="w-4 h-4 text-blue-600" />
-                  <div>
-                    <div className="font-medium">Export Summary as CSV</div>
-                    <div className="text-xs text-gray-500">Download statistics summary</div>
-                  </div>
-                </button>
-                
-                <button
-                  onClick={downloadPDF}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
-                >
-                  <FileDown className="w-4 h-4 text-red-600" />
-                  <div>
-                    <div className="font-medium">Export Charts as PDF</div>
-                    <div className="text-xs text-gray-500">Download all visualizations</div>
-                  </div>
-                </button>
+          {/* Export Download Button */}
+          <div className="relative">
+            <button
+              onClick={() => setShowDownloadMenu(!showDownloadMenu)}
+              className="bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-2 shadow-md transition-all duration-200"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export</span>
+            </button>
+
+            {/* Download Menu Dropdown */}
+            {showDownloadMenu && (
+              <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
+                <div className="py-2">
+                  <button
+                    onClick={downloadCSV}
+                    className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                  >
+                    <FileDown className="w-4 h-4 text-green-600" />
+                    <div>
+                      <div className="font-medium">Export Data as CSV</div>
+                      <div className="text-xs text-gray-500">Download all scan records</div>
+                    </div>
+                  </button>
+                  
+                  <button
+                    onClick={downloadSummaryCSV}
+                    className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                  >
+                    <FileDown className="w-4 h-4 text-blue-600" />
+                    <div>
+                      <div className="font-medium">Export Summary as CSV</div>
+                      <div className="text-xs text-gray-500">Download statistics summary</div>
+                    </div>
+                  </button>
+                  
+                  <button
+                    onClick={downloadPDF}
+                    className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-3"
+                  >
+                    <FileDown className="w-4 h-4 text-red-600" />
+                    <div>
+                      <div className="font-medium">Export Charts as PDF</div>
+                      <div className="text-xs text-gray-500">Download all visualizations</div>
+                    </div>
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
       {/* Collapsible Advanced Filter Panel */}
       {showFilterPanel && (
-        <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-4 sm:p-6 animate-in slide-in-from-top duration-300">
+        <div className="bg-white rounded-2xl shadow-lg border border-gray-200 p-4 sm:p-6 animate-in slide-in-from-top duration-300">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-gray-800 flex items-center gap-2">
-              <Filter className="w-5 h-5" />
+            <h3 className="text-base sm:text-lg font-semibold text-gray-800 flex items-center gap-2">
+              <Filter className="w-5 h-5 text-green-600" />
               Advanced Filters
             </h3>
             <div className="flex items-center gap-2">
               {hasActiveFilters() && (
                 <button
                   onClick={clearAllFilters}
-                  className="text-sm text-red-600 hover:text-red-700 font-medium px-3 py-1 rounded-lg hover:bg-red-50 transition-colors"
+                  className="text-xs sm:text-sm text-red-600 hover:text-red-700 underline"
                 >
                   Clear All
                 </button>
               )}
               <button
                 onClick={() => setShowFilterPanel(false)}
-                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
             {/* Date Range Filter */}
             <div className="space-y-3">
               <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
-                <Calendar className="w-4 h-4" />
+                <Calendar className="w-4 h-4 text-green-600" />
                 Date Range
               </label>
               <div className="grid grid-cols-2 gap-3">
@@ -1406,6 +1783,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
                   <input
                     type="date"
                     value={filters.startDate}
+                    max={new Date().toISOString().split('T')[0]}
                     onChange={(e) => setFilters(prev => ({ ...prev, startDate: e.target.value }))}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
                   />
@@ -1415,6 +1793,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
                   <input
                     type="date"
                     value={filters.endDate}
+                    max={new Date().toISOString().split('T')[0]}
                     onChange={(e) => setFilters(prev => ({ ...prev, endDate: e.target.value }))}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
                   />
@@ -1465,14 +1844,14 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             {/* Barangay Filter */}
             <div className="space-y-3">
               <label className="text-sm font-semibold text-gray-700">Barangay Location</label>
-              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
-                {uniqueBarangays.slice(0, 15).map(barangay => (
+              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-1">
+                {uniqueBarangays.slice(0, 20).map(barangay => (
                   <button
                     key={barangay}
                     onClick={() => toggleFilter('selectedBarangays', barangay)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                       filters.selectedBarangays.includes(barangay)
-                        ? 'bg-purple-600 text-white shadow-md'
+                        ? 'bg-blue-600 text-white shadow-md'
                         : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                     }`}
                   >
@@ -1518,7 +1897,9 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Bar Chart */}
         <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
-          <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">Monthly Disease Distribution</h3>
+          <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">
+            {timePeriod === 'day' ? 'Daily' : timePeriod === 'week' ? 'Weekly' : timePeriod === 'year' ? 'Yearly' : 'Monthly'} Disease Distribution
+          </h3>
           <div className="h-80 sm:h-96">
             {filteredScans.length === 0 ? (
               <div className="flex items-center justify-center h-full text-gray-500">
@@ -1565,7 +1946,9 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
 
       {/* Line Chart - Disease Trends */}
       <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
-        <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">Disease Trends Over Time</h3>
+        <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">
+          Disease Trends Over Time ({timePeriod === 'day' ? 'Daily' : timePeriod === 'week' ? 'Weekly' : timePeriod === 'year' ? 'Yearly' : 'Monthly'})
+        </h3>
         <div className="h-80 sm:h-96">
           {filteredScans.length === 0 ? (
             <div className="flex items-center justify-center h-full text-gray-500">
@@ -1597,7 +1980,9 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
 
         {/* Area Chart - Total Scanned Diseases */}
         <div className="bg-white rounded-xl shadow border border-gray-200 p-4 sm:p-5">
-          <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">Total Scanned Diseases</h3>
+          <h3 className="text-sm sm:text-base font-semibold text-gray-700 mb-4">
+            Total Scanned Diseases ({timePeriod === 'day' ? 'Daily' : timePeriod === 'week' ? 'Weekly' : timePeriod === 'year' ? 'Yearly' : 'Monthly'})
+          </h3>
           <div className="h-80">
             {filteredScans.length === 0 ? (
               <div className="flex items-center justify-center h-full text-gray-500">
@@ -1658,7 +2043,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
 
         <div className="bg-white rounded-2xl shadow p-4 sm:p-6">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm sm:text-base font-semibold text-gray-800">High-Risk Areas (GPS-based)</h3>
+            <h3 className="text-sm sm:text-base font-semibold text-gray-800">High-Risk Areas</h3>
             {barangayData.length > 3 && (
               <button
                 onClick={() => setShowAllBarangays(!showAllBarangays)}

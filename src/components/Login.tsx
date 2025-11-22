@@ -231,16 +231,16 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
         <div className="bg-white flex justify-center items-center py-6 px-4 sm:py-8 sm:px-6 lg:p-10 lg:sticky lg:top-0 lg:h-screen z-10">
           <div className="flex flex-row lg:flex-col items-center gap-3 sm:gap-4 lg:gap-0">
             <img
-              src="/ricecue_logo.png"
-              alt="RiceCue Logo"
+              src="/cao.png"
+              alt="CAO Logo"
               className="object-contain w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 lg:w-60 lg:h-60 lg:mb-4 flex-shrink-0"
             />
             <div className="flex flex-col items-start lg:items-center">
               <h1 className="font-extrabold text-[#fda800] mb-1 lg:mb-2 tracking-tight text-left lg:text-center text-xl sm:text-2xl md:text-3xl lg:text-5xl">
-                RiceCue
+                Agriculture Office
               </h1>
               <p className="text-gray-600 text-left lg:text-center leading-relaxed text-[10px] sm:text-xs md:text-sm lg:text-lg max-w-[200px] sm:max-w-xs lg:max-w-md">
-                Rice Leaf Disease Detection and Treatment Recommendation System
+                FITS Center Tayabas
               </p>
             </div>
           </div>
@@ -251,9 +251,9 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
           <div className="z-10 w-full max-w-md bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl p-6 sm:p-8">
             <div className="flex justify-center mb-4 sm:mb-6">
               <img
-                src="/cao.jpg"
-                alt="CAO Logo"
-                className="w-12 h-12 sm:w-16 sm:h-16 object-cover rounded-full border-4 border-[#FDA800] shadow-lg"
+                src="/ricecue_logo.png"
+                alt="RiceCue Logo"
+                className="w-12 h-12 sm:w-16 sm:h-16 object-contain rounded-lg"
               />
             </div>
 

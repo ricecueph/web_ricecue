@@ -4,7 +4,7 @@ import "leaflet/dist/leaflet.css";
 import "leaflet.heat";
 import L from "leaflet";
 import { Sliders, MapPin, Zap, Activity, Menu, X } from "lucide-react";
-import { Firestore, collectionGroup, getDocs, query } from 'firebase/firestore';
+import { Firestore, collectionGroup, getDocs, query, doc, getDoc } from 'firebase/firestore';
 import { JSX } from "react/jsx-runtime";
 
 // Fix default markers
@@ -26,7 +26,7 @@ const formatFarmerName = (name: string) => {
 };
 
 // Reverse geocoding function to get barangay from coordinates
-const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
+const reverseGeocode = async (lat: number, lng: number, fallbackBarangay?: string): Promise<string> => {
   try {
     const response = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
@@ -50,12 +50,13 @@ const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
                     address.hamlet || 
                     address.city_district ||
                     address.municipality ||
-                    'Unknown Location';
+                    fallbackBarangay ||
+                    '';
     
     return barangay;
   } catch (error) {
     console.error('Reverse geocoding error:', error);
-    return 'Location unavailable';
+    return fallbackBarangay || '';
   }
 };
 
@@ -294,10 +295,10 @@ const SeverityPins: React.FC<{
     return diseaseKey.replace(/([A-Z])/g, ' $1').trim();
   };
 
-  const handlePopupOpen = async (lat: number, lng: number, locationKey: string) => {
+  const handlePopupOpen = async (lat: number, lng: number, locationKey: string, fallbackBarangay: string) => {
     if (!geocodedLocations.has(locationKey)) {
-      const barangay = await reverseGeocode(lat, lng);
-      setGeocodedLocations(prev => new Map(prev).set(locationKey, barangay));
+      const barangay = await reverseGeocode(lat, lng, fallbackBarangay);
+      setGeocodedLocations(prev => new Map(prev).set(locationKey, barangay || fallbackBarangay));
     }
   };
 
@@ -316,7 +317,7 @@ const SeverityPins: React.FC<{
             position={[location.lat, location.lng]}
             icon={getMarkerIcon(location.severity, diseaseKey)}
             eventHandlers={{
-              popupopen: () => handlePopupOpen(location.lat, location.lng, locationKey)
+              popupopen: () => handlePopupOpen(location.lat, location.lng, locationKey, location.barangay)
             }}
           >
             <Popup>
@@ -330,6 +331,8 @@ const SeverityPins: React.FC<{
                 <p><strong>Location (GPS-based):</strong> {
                   geocodedBarangay ? (
                     <span className="text-green-700 font-semibold">{geocodedBarangay}</span>
+                  ) : location.barangay ? (
+                    <span className="text-green-700 font-semibold">{location.barangay}</span>
                   ) : (
                     <span className="text-gray-500 italic">Loading location...</span>
                   )
@@ -522,6 +525,7 @@ const FilterPanelContent: React.FC<{
                   <input
                     type="date"
                     value={dateFilter.start}
+                    max={new Date().toISOString().split('T')[0]}
                     onChange={(e) =>
                       changeDateFilter({ ...dateFilter, start: e.target.value })
                     }
@@ -533,6 +537,7 @@ const FilterPanelContent: React.FC<{
                   <input
                     type="date"
                     value={dateFilter.end}
+                    max={new Date().toISOString().split('T')[0]}
                     onChange={(e) =>
                       changeDateFilter({ ...dateFilter, end: e.target.value })
                     }
@@ -686,9 +691,12 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
 
       const geocodePromises: Promise<void>[] = [];
       const userScansCount: { [userId: string]: number } = {};
+      const userBarangayCache: { [userId: string]: string } = {};
 
       console.log('=== ALL SCANS FROM DATABASE ===');
-      snapshot.docs.forEach((docSnapshot, index) => {
+      
+      // Process scans
+      for (const docSnapshot of snapshot.docs) {
         const data = docSnapshot.data();
         const docPath = docSnapshot.ref.path;
         const userId = docPath.split('/')[1]; // Extract userId from path like "users/{userId}/scans/{scanId}"
@@ -698,21 +706,19 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
           userScansCount[userId] = (userScansCount[userId] || 0) + 1;
         }
         
-        console.log(`\nScan #${index + 1}:`, {
-          id: docSnapshot.id,
-          userId: userId,
-          path: docPath,
-          diseaseName: data.diseaseName,
-          severity: data.severity,
-          latitude: data.latitude,
-          longitude: data.longitude,
-          barangay: data.barangay,
-          status: data.status,
-          farmerName: data.farmerName,
-          damagePercentage: data.damagePercentage || data.damage_percentage,
-          dateScanned: data.datescanned || data.dateScanned,
-          fullData: data
-        });
+        // Fetch user barangay if not in cache and scan doesn't have barangay
+        if (userId && !data.barangay && !userBarangayCache[userId]) {
+          try {
+            const userDocRef = doc(db, 'users', userId);
+            const userDoc = await getDoc(userDocRef);
+            if (userDoc.exists()) {
+              const userData = userDoc.data();
+              userBarangayCache[userId] = userData.barangay || '';
+            }
+          } catch (error) {
+            console.error(`Error fetching user data for ${userId}:`, error);
+          }
+        }
         
         const diseaseName = (data.diseaseName || '').toLowerCase().replace(/\s+/g, '');
         const severity = (data.severity || 'unknown').toLowerCase();
@@ -724,7 +730,7 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
         else if (diseaseName.includes('leafblast') || diseaseName.includes('riceblast')) diseaseKey = 'leafBlast';
         else if (diseaseName.includes('bacterialleafblight')) diseaseKey = 'bacterialLeafBlight';
 
-        if (!diseaseKey) return;
+        if (!diseaseKey) continue;
 
         let dateScannedValue = Date.now();
         if (data.datescanned) {
@@ -746,13 +752,22 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
         const rawDamage = (typeof data.damagePercentage !== 'undefined' ? data.damagePercentage : data.damage_percentage);
         const normalizedDamage = typeof rawDamage === 'number' ? `${rawDamage}` : (typeof rawDamage === 'string' ? rawDamage.trim() : undefined);
 
+        // Determine barangay to use: scan barangay or user barangay
+        const barangayToUse = data.barangay || (userId ? userBarangayCache[userId] : null);
+        
+        // Skip if no barangay available
+        if (!barangayToUse) {
+          console.warn(`No barangay available for scan ${docSnapshot.id}, skipping...`);
+          continue;
+        }
+
         // If coordinates exist, use them directly
         if (data.latitude && data.longitude) {
           const locationData: LocationData = {
             lat: data.latitude,
             lng: data.longitude,
             severity: severity,
-            barangay: data.barangay || 'Unknown',
+            barangay: barangayToUse,
             damagePercentage: normalizedDamage,
             status: normalizedStatus,
             dateReported: new Date(dateScannedValue).toISOString(),
@@ -761,28 +776,28 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
           locations[diseaseKey].push(locationData);
         } 
         // If no coordinates but barangay exists, geocode it
-        else if (data.barangay) {
-          const promise = forwardGeocode(data.barangay).then(coords => {
+        else {
+          const promise = forwardGeocode(barangayToUse).then(coords => {
             if (coords) {
               const locationData: LocationData = {
                 lat: coords.lat,
                 lng: coords.lng,
                 severity: severity,
-                barangay: data.barangay || 'Unknown',
+                barangay: barangayToUse,
                 damagePercentage: normalizedDamage,
                 status: normalizedStatus,
                 dateReported: new Date(dateScannedValue).toISOString(),
                 farmerName: data.farmerName || undefined,
               };
               locations[diseaseKey].push(locationData);
-              console.log(`Geocoded ${data.barangay} to`, coords);
+              console.log(`Geocoded ${barangayToUse} to`, coords);
             } else {
-              console.warn(`Could not geocode barangay: ${data.barangay}`);
+              console.warn(`Could not geocode barangay: ${barangayToUse}`);
             }
           });
           geocodePromises.push(promise);
         }
-      });
+      }
 
       // Wait for all geocoding to complete
       await Promise.all(geocodePromises);
@@ -871,9 +886,14 @@ const MapPage: React.FC<MapPageProps> = ({ db, isCollapsed = false }) => {
       <div className={`fixed inset-0 transition-all duration-300 ease-in-out overflow-hidden ${
         isCollapsed ? 'lg:ml-16' : 'lg:ml-64'
       } flex items-center justify-center bg-gray-100`}>
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-500 mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading map data...</p>
+        <div className="flex flex-col items-center justify-center">
+          <div className="bg-white rounded-2xl shadow-lg border border-gray-200 p-1 flex items-center justify-center">
+            <img 
+              src="/RiceCue_GIF.gif" 
+              alt="RiceCue Loading" 
+              className="w-32 h-32 object-contain rounded-xl"
+            />
+          </div>
         </div>
       </div>
     );

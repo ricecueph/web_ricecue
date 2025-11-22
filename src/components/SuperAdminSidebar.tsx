@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   BarChart3, 
   Users, 
@@ -11,7 +11,7 @@ import {
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
-import { Firestore, doc, getDoc } from 'firebase/firestore';
+import { Firestore, doc, getDoc, collection, getDocs, collectionGroup, query } from 'firebase/firestore';
 
 interface SuperAdminSidebarProps {
   activeTab: string;
@@ -34,16 +34,112 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [userData, setUserData] = useState<any>({});
   const [loading, setLoading] = useState(true);
+  const [newCounts, setNewCounts] = useState({
+    farmers: 0,
+    monitoring: 0,
+    admins: 0
+  });
 
   const menuItems = [
     { id: 'overview', label: 'Overview', icon: BarChart3 },
     { id: 'admins', label: 'Admins', icon: UserCog },
     { id: 'farmers', label: 'Farmers', icon: Users },
     { id: 'monitoring', label: 'Monitoring', icon: Eye },
-    { id: 'reports', label: 'Reports and Analytics', icon: TrendingUp },
+    { id: 'reports', label: 'Reports', icon: TrendingUp },
     { id: 'map', label: 'Map', icon: Map },
     { id: 'announcement', label: 'Announcement', icon: Bell },
   ];
+
+  // Get last viewed timestamps from localStorage
+  const getLastViewed = (section: string): Date => {
+    const stored = localStorage.getItem(`lastViewed_${section}`);
+    return stored ? new Date(stored) : new Date(0); // Return epoch if never viewed
+  };
+
+  // Fetch new counts for notifications
+  const fetchNewCounts = useCallback(async () => {
+    if (!db) return;
+
+    try {
+      // Get last viewed timestamps
+      const lastViewedFarmers = getLastViewed('farmers');
+      const lastViewedMonitoring = getLastViewed('monitoring');
+      const lastViewedAdmins = getLastViewed('admins');
+
+      // Count new farmers (only those created after last view)
+      const usersSnapshot = await getDocs(collection(db, 'users'));
+      const newFarmers = usersSnapshot.docs.filter(doc => {
+        const data = doc.data();
+        
+        // Only show items created after last view
+        let createdDate = null;
+        if (data.registrationCompletedDate?.toDate) {
+          createdDate = data.registrationCompletedDate.toDate();
+        } else if (data.createdAt?.toDate) {
+          createdDate = data.createdAt.toDate();
+        }
+        
+        return createdDate && createdDate > lastViewedFarmers;
+      }).length;
+
+      // Count new monitoring cases (only those created after last view)
+      const scansQuery = query(collectionGroup(db, 'scans'));
+      const scansSnapshot = await getDocs(scansQuery);
+      const newMonitoring = scansSnapshot.docs.filter(doc => {
+        const data = doc.data();
+        
+        // Only show items created after last view
+        let scanDate = null;
+        if (data.datescanned?.toMillis) {
+          scanDate = new Date(data.datescanned.toMillis());
+        } else if (data.dateScanned) {
+          scanDate = new Date(data.dateScanned);
+        }
+        
+        return scanDate && scanDate > lastViewedMonitoring;
+      }).length;
+
+      // Count new admins (only those created after last view)
+      const adminsSnapshot = await getDocs(collection(db, 'admins'));
+      const newAdmins = adminsSnapshot.docs.filter(doc => {
+        const data = doc.data();
+        
+        // Only show items created after last view
+        let createdDate = null;
+        if (data.createdAt?.toDate) {
+          createdDate = data.createdAt.toDate();
+        }
+        
+        return createdDate && createdDate > lastViewedAdmins;
+      }).length;
+
+      setNewCounts({
+        farmers: newFarmers,
+        monitoring: newMonitoring,
+        admins: newAdmins
+      });
+    } catch (error) {
+      console.error('Error fetching new counts:', error);
+    }
+  }, [db]);
+
+  // Update last viewed timestamp when tab changes
+  useEffect(() => {
+    if (activeTab === 'farmers' || activeTab === 'monitoring' || activeTab === 'admins') {
+      localStorage.setItem(`lastViewed_${activeTab}`, new Date().toISOString());
+      // Refresh counts after marking as viewed
+      setTimeout(() => {
+        fetchNewCounts();
+      }, 100);
+    }
+  }, [activeTab, fetchNewCounts]);
+
+  useEffect(() => {
+    fetchNewCounts();
+    // Refresh counts every 5 minutes
+    const interval = setInterval(fetchNewCounts, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [fetchNewCounts]);
 
   // Fetch user data from Firestore
   useEffect(() => {
@@ -224,6 +320,11 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
         <nav className={`mt-6 flex-1 transition-all duration-300 ${isCollapsed && !isMobileMenuOpen ? 'lg:px-2' : 'px-3'}`}>
           {menuItems.map((item) => {
             const Icon = item.icon;
+            const notificationCount = item.id === 'farmers' ? newCounts.farmers : 
+                                     item.id === 'monitoring' ? newCounts.monitoring :
+                                     item.id === 'admins' ? newCounts.admins : 0;
+            const hasNotification = notificationCount > 0;
+            
             return (
               <div key={item.id} className="relative group">
                 <button
@@ -236,12 +337,22 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
                       : 'text-green-100 hover:bg-green-500/30 hover:text-white'
                   }`}
                 >
-                  <Icon className="w-4 sm:w-5 h-4 sm:h-5 flex-shrink-0" />
+                  <div className="relative flex-shrink-0">
+                    <Icon className="w-4 sm:w-5 h-4 sm:h-5" />
+                    {hasNotification && (
+                      <span className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
+                    )}
+                  </div>
                   <span className={`font-medium text-sm sm:text-base transition-all duration-300 ${
                     isCollapsed && !isMobileMenuOpen ? 'lg:hidden' : 'block'
                   }`}>
                     {item.label}
                   </span>
+                  {hasNotification && (!isCollapsed || isMobileMenuOpen) && (
+                    <span className="ml-auto bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full min-w-[20px] text-center">
+                      {notificationCount > 99 ? '99+' : notificationCount}
+                    </span>
+                  )}
                 </button>
                 
                 {/* Tooltip for collapsed state - only on desktop */}

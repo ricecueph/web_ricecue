@@ -918,10 +918,13 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="w-16 h-16 border-4 border-green-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-gray-600 text-lg">Loading profile...</p>
+      <div className="flex flex-col items-center justify-center min-h-screen">
+        <div className="bg-white rounded-2xl shadow-lg border border-gray-200 p-1 flex items-center justify-center">
+          <img
+            src="/RiceCue_GIF.gif"
+            alt="RiceCue Loading"
+            className="w-32 h-32 object-contain rounded-xl"
+          />
         </div>
       </div>
     );
@@ -1069,7 +1072,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                     <div className="w-32 h-32 bg-gradient-to-br from-green-500 to-green-600 rounded-full flex items-center justify-center shadow-lg">
                       <div className="w-28 h-28 bg-white rounded-full flex items-center justify-center p-1">
                         <img
-                          src="/cao.jpg"
+                          src="/cao.png"
                           alt="Profile"
                           className="w-full h-full object-cover rounded-full"
                         />

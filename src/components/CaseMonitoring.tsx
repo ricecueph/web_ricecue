@@ -1294,6 +1294,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                     <input
                       type="date"
                       value={filters.startDate}
+                      max={new Date().toISOString().split('T')[0]}
                       onChange={(e) => setFilters((prev) => ({ ...prev, startDate: e.target.value }))}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 text-xs sm:text-sm"
                     />
@@ -1303,6 +1304,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                     <input
                       type="date"
                       value={filters.endDate}
+                      max={new Date().toISOString().split('T')[0]}
                       onChange={(e) => setFilters((prev) => ({ ...prev, endDate: e.target.value }))}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 text-xs sm:text-sm"
                     />

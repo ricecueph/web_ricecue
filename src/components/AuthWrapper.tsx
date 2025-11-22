@@ -21,6 +21,19 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
   const [showForgotPasswordView, setShowForgotPasswordView] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
+  // Check if user navigated away and came back
+  useEffect(() => {
+    const checkNavigationState = async () => {
+      const hasNavigatedAway = sessionStorage.getItem('hasNavigatedAway');
+      if (hasNavigatedAway === 'true' && auth.currentUser) {
+        await auth.signOut();
+        sessionStorage.removeItem('hasNavigatedAway');
+        setStatusMessage('Session expired. Please log in again.');
+      }
+    };
+    checkNavigationState();
+  }, []);
+
   useEffect(() => {
     const initializeAuth = async () => {
       try {
@@ -31,6 +44,30 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
     };
 
     initializeAuth();
+
+    // Mark that user is navigating away when they use back/forward
+    const handlePopState = () => {
+      sessionStorage.setItem('hasNavigatedAway', 'true');
+      window.location.reload(); // Force reload to trigger auth check
+    };
+
+    // Mark navigation on page unload
+    const handleBeforeUnload = () => {
+      if (auth.currentUser) {
+        sessionStorage.setItem('hasNavigatedAway', 'true');
+      }
+    };
+
+    // Listen for browser back/forward button
+    window.addEventListener('popstate', handlePopState);
+    
+    // Listen for page unload (refresh, close, navigate away)
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
   }, []);
 
   useEffect(() => {
@@ -39,6 +76,21 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
       setStatusMessage('');
       
       if (user) {
+        // Check if this is a returning session (back/forward navigation)
+        const hasNavigatedAway = sessionStorage.getItem('hasNavigatedAway');
+        if (hasNavigatedAway === 'true') {
+          await auth.signOut();
+          sessionStorage.removeItem('hasNavigatedAway');
+          setStatusMessage('Session expired. Please log in again.');
+          setAuthUser(null);
+          setUserRole(null);
+          setAccountStatus(null);
+          setLoading(false);
+          return;
+        }
+        
+        // Mark this as an active session
+        sessionStorage.setItem('activeSession', 'true');
         try {
           // Force reload user to get the latest email verification status from server
           await user.reload();
@@ -173,6 +225,8 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
   const handleLogout = async () => {
     try {
       await auth.signOut();
+      sessionStorage.removeItem('activeSession');
+      sessionStorage.removeItem('hasNavigatedAway');
       setStatusMessage('');
     } catch (error) {
       console.error("Error signing out:", error);

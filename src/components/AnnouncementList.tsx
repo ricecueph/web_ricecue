@@ -587,6 +587,7 @@ const AnnouncementList: React.FC<AnnouncementListProps> = ({ db, user, currentUs
                 <input
                   type="date"
                   value={selectedDate}
+                  max={new Date().toISOString().split('T')[0]}
                   onChange={(e) => setSelectedDate(e.target.value)}
                   className="border border-gray-300 rounded-xl px-3 sm:px-4 py-2 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 min-w-[130px]"
                 />
@@ -628,9 +629,14 @@ const AnnouncementList: React.FC<AnnouncementListProps> = ({ db, user, currentUs
           )}
 
           {loading && (
-            <div className="text-center py-12">
-              <Loader className="w-8 h-8 animate-spin mx-auto text-green-500 mb-2" />
-              <p className="text-gray-600">Loading announcements...</p>
+            <div className="flex flex-col items-center justify-center py-12">
+              <div className="bg-white rounded-2xl shadow-lg border border-gray-200 p-1 flex items-center justify-center">
+                <img
+                  src="/RiceCue_GIF.gif"
+                  alt="RiceCue Loading"
+                  className="w-32 h-32 object-contain"
+                />
+              </div>
             </div>
           )}
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Activity, CheckCircle, UserCog, Users, Bell } from "lucide-react";
-import { collection, getDocs, query, orderBy, limit, Timestamp, collectionGroup, setDoc } from "firebase/firestore";
+import { Activity, CheckCircle, UserCog, Users } from "lucide-react";
+import { collection, getDocs, query, orderBy, limit, Timestamp, collectionGroup, setDoc, doc, getDoc } from "firebase/firestore";
 import { db } from "../firebaseauth/myfirebase";
 import { Chart as ChartJS, registerables } from 'chart.js';
 
@@ -27,6 +27,15 @@ interface LocationData {
   lng: number;
   severity: string;
   barangay: string;
+  diseaseType?: string;
+}
+
+interface DiseaseLocations {
+  brownSpot: LocationData[];
+  sheathBlight: LocationData[];
+  tungro: LocationData[];
+  leafBlast: LocationData[];
+  bacterialLeafBlight: LocationData[];
 }
 
 const severityColors = {
@@ -87,61 +96,102 @@ const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
                     address.hamlet || 
                     address.city_district ||
                     address.municipality ||
-                    'Unknown Location';
+                    '';
     
     setCachedLocation(lat, lng, barangay);
     return barangay;
   } catch (error) {
     console.error('Reverse geocoding error:', error);
-    return 'Location unavailable';
+    return '';
   }
 };
 
-// Real-time Heatmap Layer
-const RealTimeHeatmapLayer: React.FC<{ locations: LocationData[] }> = ({ locations }) => {
+// Forward geocoding function to get coordinates from barangay name
+const forwardGeocode = async (barangay: string): Promise<{ lat: number; lng: number } | null> => {
+  try {
+    const searchQuery = `${barangay}, Tayabas City, Quezon, Philippines`;
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1`,
+      {
+        headers: {
+          'User-Agent': 'RiceCueApp/1.0'
+        }
+      }
+    );
+    
+    if (!response.ok) {
+      throw new Error('Geocoding failed');
+    }
+    
+    const data = await response.json();
+    
+    if (data && data.length > 0) {
+      return {
+        lat: parseFloat(data[0].lat),
+        lng: parseFloat(data[0].lon)
+      };
+    }
+    
+    return null;
+  } catch (error) {
+    console.error('Forward geocoding error:', error);
+    return null;
+  }
+};
+
+// Real-time Heatmap Layer - Consistent with MapPage visualization
+// Shows all disease types with severity-based coloring
+const RealTimeHeatmapLayer: React.FC<{ diseaseLocations: DiseaseLocations }> = ({ diseaseLocations }) => {
   const map = useMap();
 
   useEffect(() => {
+    // Remove existing custom layers
     map.eachLayer((layer: any) => {
       if (layer.options?.customLayer) map.removeLayer(layer);
     });
 
+    // Group all locations by severity (across all diseases)
     const severityGroups: { [key: string]: [number, number, number][] } = {
       mild: [],
       moderate: [],
       severe: []
     };
     
-    locations.forEach(location => {
-      const severity = location.severity;
-      if (severityGroups[severity]) {
-        severityGroups[severity].push([location.lat, location.lng, 1.0]);
-      }
+    // Combine all disease locations and group by severity
+    Object.values(diseaseLocations).forEach(locations => {
+      locations.forEach((location: LocationData) => {
+        const severity = location.severity;
+        if (severityGroups[severity]) {
+          severityGroups[severity].push([location.lat, location.lng, 1.0]);
+        }
+      });
     });
 
+    // Add heatmap layers in order (mild -> moderate -> severe)
+    // This ensures proper layering with severe cases on top
     const severityOrder = ['mild', 'moderate', 'severe'];
     severityOrder.forEach(severity => {
       const points = severityGroups[severity];
       if (points.length > 0) {
         const color = severityColors[severity as keyof typeof severityColors];
         const heatLayer = (L as any).heatLayer(points, {
-          radius: 45,
-          blur: 20,
+          radius: 50,
+          blur: 25,
           maxZoom: 17,
-          minOpacity: 0.35,
+          minOpacity: 0.4,
           max: 1.0,
           gradient: {
             0.0: "transparent",
-            0.3: color + "50",
-            0.6: color + "A0",
-            1.0: color + "E0",
+            0.3: color + "60",
+            0.6: color + "B0",
+            1.0: color + "F0",
           },
         });
         heatLayer.options.customLayer = true;
         heatLayer.addTo(map);
       }
     });
-  }, [map, locations]);
+  }, [map, diseaseLocations]);
 
   return null;
 };
@@ -152,6 +202,13 @@ const Overview: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [scansData, setScansData] = useState<ScanData[]>([]);
   const [mapLocations, setMapLocations] = useState<LocationData[]>([]);
+  const [diseaseLocations, setDiseaseLocations] = useState<DiseaseLocations>({
+    brownSpot: [],
+    sheathBlight: [],
+    tungro: [],
+    leafBlast: [],
+    bacterialLeafBlight: [],
+  });
   const [latestAnnouncement, setLatestAnnouncement] = useState<{
     title: string;
     content: string;
@@ -187,45 +244,78 @@ const Overview: React.FC = () => {
           return;
         }
 
-        // Process cases and geocode locations with GPS coordinates
-        const scans: ScanData[] = await Promise.all(
-          snapshot.docs.map(async (docSnapshot) => {
-            const data = docSnapshot.data();
-            
-            let dateScannedValue = Date.now();
-            if (data.datescanned) {
-              if (typeof data.datescanned.toMillis === 'function') {
-                dateScannedValue = data.datescanned.toMillis();
-              } else if (typeof data.datescanned === 'number') {
-                dateScannedValue = data.datescanned;
-              }
-            } else if (data.dateScanned) {
-              if (typeof data.dateScanned === 'number') {
-                dateScannedValue = data.dateScanned;
-              }
-            }
+        // Cache for user barangays
+        const userBarangayCache: { [userId: string]: string } = {};
 
-            const diseaseName = data.diseaseName || 'Unknown';
-            
-            // Get real barangay from coordinates if available
-            let locationName = data.barangay || 'Unknown';
-            
-            if (data.latitude && data.longitude) {
-              const cachedLocation = getCachedLocation(data.latitude, data.longitude);
-              if (cachedLocation) {
-                locationName = cachedLocation;
-              } else {
-                try {
-                  locationName = await reverseGeocode(data.latitude, data.longitude);
+        // Process cases and geocode locations with GPS coordinates
+        const scans: ScanData[] = [];
+        const locations: DiseaseLocations = {
+          brownSpot: [],
+          sheathBlight: [],
+          tungro: [],
+          leafBlast: [],
+          bacterialLeafBlight: [],
+        };
+        
+        const geocodePromises: Promise<void>[] = [];
+        
+        for (const docSnapshot of snapshot.docs) {
+          const data = docSnapshot.data();
+          const docPath = docSnapshot.ref.path;
+          const userId = docPath.split('/')[1];
+          
+          let dateScannedValue = Date.now();
+          if (data.datescanned) {
+            if (typeof data.datescanned.toMillis === 'function') {
+              dateScannedValue = data.datescanned.toMillis();
+            } else if (typeof data.datescanned === 'number') {
+              dateScannedValue = data.datescanned;
+            }
+          } else if (data.dateScanned) {
+            if (typeof data.dateScanned === 'number') {
+              dateScannedValue = data.dateScanned;
+            }
+          }
+
+          // Fetch user barangay if scan doesn't have one
+          if (userId && !data.barangay && !userBarangayCache[userId]) {
+            try {
+              const userDocRef = doc(db, 'users', userId);
+              const userDoc = await getDoc(userDocRef);
+              if (userDoc.exists()) {
+                const userData = userDoc.data();
+                userBarangayCache[userId] = userData.barangay || '';
+              }
+            } catch (error) {
+              console.error(`Error fetching user data for ${userId}:`, error);
+            }
+          }
+
+          const diseaseName = data.diseaseName || 'Unknown';
+          
+          // Get real barangay from coordinates if available, or use scan/user barangay
+          let locationName = data.barangay || (userId ? userBarangayCache[userId] : null);
+          
+          if (data.latitude && data.longitude) {
+            const cachedLocation = getCachedLocation(data.latitude, data.longitude);
+            if (cachedLocation) {
+              locationName = cachedLocation;
+            } else {
+              try {
+                const geocodedLocation = await reverseGeocode(data.latitude, data.longitude);
+                if (geocodedLocation) {
+                  locationName = geocodedLocation;
                   await setDoc(docSnapshot.ref, { barangay: locationName }, { merge: true });
-                } catch (error) {
-                  console.error('Reverse geocoding failed for scan:', docSnapshot.id, error);
-                  locationName = data.barangay || `Lat: ${data.latitude.toFixed(4)}, Long: ${data.longitude.toFixed(4)}`;
                 }
+              } catch (error) {
+                console.error('Reverse geocoding failed for scan:', docSnapshot.id, error);
               }
             }
-            
-            return {
+          }
+          
+          // Include ALL scans with a valid barangay (for charts and stats)
+          if (locationName) {
+            scans.push({
               diseaseName: diseaseName,
               severity: (data.severity || 'unknown').toLowerCase(),
               status: (data.status || 'pending').toLowerCase(),
@@ -233,23 +323,78 @@ const Overview: React.FC = () => {
               dateScanned: dateScannedValue,
               latitude: data.latitude || null,
               longitude: data.longitude || null,
-            };
-          })
-        );
+            });
+          }
+          
+          // For MAP ONLY: categorize by disease type
+          if (locationName) {
+            const diseaseNameNormalized = diseaseName.toLowerCase().replace(/\s+/g, '');
+            const severity = (data.severity || 'unknown').toLowerCase();
+            
+            let diseaseKey: keyof DiseaseLocations | null = null;
+            if (diseaseNameNormalized.includes('brownspot')) diseaseKey = 'brownSpot';
+            else if (diseaseNameNormalized.includes('sheathblight')) diseaseKey = 'sheathBlight';
+            else if (diseaseNameNormalized.includes('tungro')) diseaseKey = 'tungro';
+            else if (diseaseNameNormalized.includes('leafblast') || diseaseNameNormalized.includes('riceblast')) diseaseKey = 'leafBlast';
+            else if (diseaseNameNormalized.includes('bacterialleafblight')) diseaseKey = 'bacterialLeafBlight';
+            
+            if (diseaseKey) {
+              // If coordinates exist, use them directly
+              if (data.latitude && data.longitude) {
+                locations[diseaseKey].push({
+                  lat: data.latitude,
+                  lng: data.longitude,
+                  severity: severity,
+                  barangay: locationName,
+                  diseaseType: diseaseKey,
+                });
+              }
+              // If no coordinates but barangay exists, geocode it
+              else {
+                const promise = forwardGeocode(locationName).then(coords => {
+                  if (coords) {
+                    locations[diseaseKey!].push({
+                      lat: coords.lat,
+                      lng: coords.lng,
+                      severity: severity,
+                      barangay: locationName,
+                      diseaseType: diseaseKey!,
+                    });
+                    console.log(`Geocoded ${locationName} to`, coords);
+                  } else {
+                    console.warn(`Could not geocode barangay: ${locationName}`);
+                  }
+                });
+                geocodePromises.push(promise);
+              }
+            }
+          }
+        }
+        
+        // Wait for all geocoding to complete
+        await Promise.all(geocodePromises);
 
-        const locations: LocationData[] = scans
-          .filter(scan => scan.latitude && scan.longitude)
-          .map(scan => ({
-            lat: scan.latitude!,
-            lng: scan.longitude!,
-            severity: scan.severity,
-            barangay: scan.barangay || 'Unknown',
-          }));
+        // Combine all disease locations into a single array for the map
+        const allLocations: LocationData[] = [
+          ...locations.brownSpot,
+          ...locations.sheathBlight,
+          ...locations.tungro,
+          ...locations.leafBlast,
+          ...locations.bacterialLeafBlight,
+        ];
 
         setScansData(scans);
-        setMapLocations(locations);
+        setMapLocations(allLocations);
+        setDiseaseLocations(locations);
         console.log('Processed scans:', scans.length);
-        console.log('Map locations:', locations.length);
+        console.log('Map locations by disease:', {
+          brownSpot: locations.brownSpot.length,
+          sheathBlight: locations.sheathBlight.length,
+          tungro: locations.tungro.length,
+          leafBlast: locations.leafBlast.length,
+          bacterialLeafBlight: locations.bacterialLeafBlight.length,
+          total: allLocations.length
+        });
 
       } catch (error) {
         console.error('Error fetching scans:', error);
@@ -305,11 +450,7 @@ const Overview: React.FC = () => {
     const barangayCounts: { [key: string]: number } = {};
     
     scansData.forEach(scan => {
-      if (scan.barangay && 
-          scan.diseaseName !== 'Healthy' &&
-          scan.barangay !== 'Unknown' &&
-          scan.barangay !== 'Unknown Location' &&
-          scan.barangay !== 'Location unavailable') {
+      if (scan.barangay && scan.diseaseName !== 'Healthy') {
         barangayCounts[scan.barangay] = (barangayCounts[scan.barangay] || 0) + 1;
       }
     });
@@ -354,15 +495,18 @@ const Overview: React.FC = () => {
     };
   };
 
-  // Calculate map stats
+  // Calculate map stats from disease locations
   const getMapStats = () => {
     const stats = { mild: 0, moderate: 0, severe: 0, total: 0 };
     
-    mapLocations.forEach(location => {
-      if (stats[location.severity as keyof typeof stats] !== undefined) {
-        stats[location.severity as keyof typeof stats]++;
-        stats.total++;
-      }
+    // Count across all disease types
+    Object.values(diseaseLocations).forEach(locations => {
+      locations.forEach((location: LocationData) => {
+        if (stats[location.severity as keyof typeof stats] !== undefined) {
+          stats[location.severity as keyof typeof stats]++;
+          stats.total++;
+        }
+      });
     });
     
     return stats;
@@ -371,10 +515,6 @@ const Overview: React.FC = () => {
   // Calculate active and resolved cases
   const getActiveCases = () => {
     return scansData.filter(s => s.status === 'pending' || s.status === 'active').length;
-  };
-
-  const getResolvedCases = () => {
-    return scansData.filter(s => s.status === 'treated' || s.status === 'archived' || s.status === 'archive').length;
   };
 
   const getTreatedCases = () => {
@@ -387,7 +527,6 @@ const Overview: React.FC = () => {
   const monthlyData = getMonthlyData();
   const mapStats = getMapStats();
   const activeCases = getActiveCases();
-  const resolvedCases = getResolvedCases();
   const treatedCases = getTreatedCases();
 
   // Fetch latest announcement
@@ -405,14 +544,14 @@ const Overview: React.FC = () => {
           setLatestAnnouncement({
             title: data.title || 'Announcement',
             content: data.content || 'No content available.',
-            imageUrl: data.imageUrl || '/cao.jpg',
+            imageUrl: data.imageUrl || '/cao.png',
             publishedDate: data.publishedDate || formatDate(data.createdAt)
           });
         } else {
           setLatestAnnouncement({
             title: 'No Announcements',
             content: 'There are currently no announcements available. Check back later for updates!',
-            imageUrl: '/cao.jpg',
+            imageUrl: '/cao.png',
             publishedDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
           });
         }
@@ -421,7 +560,7 @@ const Overview: React.FC = () => {
         setLatestAnnouncement({
           title: 'Error Loading Announcement',
           content: 'Unable to load announcements at this time. Please try again later.',
-          imageUrl: '/cao.jpg',
+          imageUrl: '/cao.png',
           publishedDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
         });
       } finally {
@@ -596,11 +735,11 @@ const Overview: React.FC = () => {
             <div className="w-[220px] h-[184px] md:w-[282px] md:h-[236px] bg-gray-300 animate-pulse rounded-xl border border-[#136232]"></div>
           ) : (
             <img
-              src={latestAnnouncement?.imageUrl || '/announce_cao.jpg'}
+              src={latestAnnouncement?.imageUrl || '/announce_cao.png'}
               alt="Announcement"
               className="w-[220px] h-[184px] md:w-[282px] md:h-[236px] object-cover rounded-xl border border-[#136232]"
               onError={(e) => {
-                e.currentTarget.src = '/announce_cao.jpg';
+                e.currentTarget.src = '/announce_cao.png';
               }}
             />
           )}
@@ -764,7 +903,7 @@ const Overview: React.FC = () => {
         </div>
 
         <div className="bg-white rounded-2xl shadow p-4 sm:p-6">
-          <h3 className="text-sm sm:text-base font-semibold text-gray-800 mb-3 sm:mb-4">High-Risk Areas (GPS-based)</h3>
+          <h3 className="text-sm sm:text-base font-semibold text-gray-800 mb-3 sm:mb-4">High-Risk Areas</h3>
           <div className="space-y-2 sm:space-y-3">
             {barangayData.length === 0 ? (
               <p className="text-sm text-gray-500 text-center py-4">No barangay data available</p>
@@ -845,7 +984,7 @@ const Overview: React.FC = () => {
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                 attribution="&copy; OpenStreetMap contributors"
               />
-              <RealTimeHeatmapLayer locations={mapLocations} />
+              <RealTimeHeatmapLayer diseaseLocations={diseaseLocations} />
             </MapContainer>
           )}
         </div>

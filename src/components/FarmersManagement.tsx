@@ -770,28 +770,26 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
 
   if (loading) {
     return (
-      <>
-        <div className="space-y-6 w-full">
-          <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-4 sm:p-6 lg:p-8">
-            <div className="flex items-center space-x-3 sm:space-x-4 mb-3 sm:mb-4">
-              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-green-500 to-green-600 rounded-xl flex items-center justify-center">
-                <Users className="w-5 h-5 sm:w-6 sm:h-6 text-white animate-pulse" />
-              </div>
-              <div>
-                <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">
-                  Farmer Management
-                </h1>
-                <p className="text-sm sm:text-base text-gray-600">
-                  Loading farmers...
-                </p>
-              </div>
+      <div className="space-y-6 w-full">
+        <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-4 sm:p-6 lg:p-8">
+          <div className="flex items-center space-x-3 sm:space-x-4 mb-3 sm:mb-4">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-green-500 to-green-600 rounded-xl flex items-center justify-center">
+              <Users className="w-5 h-5 sm:w-6 sm:h-6 text-white animate-pulse" />
             </div>
-            <div className="h-1 bg-gradient-to-r from-green-500 via-orange-500 to-green-500 rounded-full"></div>
+            <div>
+              <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-800">
+                Farmer Management
+              </h1>
+              <p className="text-sm sm:text-base text-gray-600">
+                Loading farmers...
+              </p>
+            </div>
           </div>
+          <div className="h-1 bg-gradient-to-r from-green-500 via-orange-500 to-green-500 rounded-full"></div>
         </div>
-  
+
         {/* Centered GIF container */}
-        <div className="w-full min-h-[60vh] flex items-center justify-center">
+        <div className="flex flex-col items-center justify-center min-h-[60vh]">
           <div className="bg-white rounded-2xl shadow-lg border border-gray-200 p-1 flex items-center justify-center">
             <img
               src="/RiceCue_GIF.gif"
@@ -800,7 +798,7 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
             />
           </div>
         </div>
-      </>
+      </div>
     );
   }
 
