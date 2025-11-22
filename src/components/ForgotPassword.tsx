@@ -398,10 +398,10 @@ const ForgotPassword: React.FC<ForgotPasswordProps> = ({ onBack }) => {
             />
             <div className="flex flex-col items-start lg:items-center">
               <h1 className="font-extrabold text-[#fda800] mb-1 lg:mb-2 tracking-tight text-left lg:text-center text-xl sm:text-2xl md:text-3xl lg:text-5xl">
-                Agriculture Office
+                FITS Tayabas
               </h1>
               <p className="text-gray-600 text-left lg:text-center leading-relaxed text-[10px] sm:text-xs md:text-sm lg:text-lg max-w-[200px] sm:max-w-xs lg:max-w-md">
-                FITS Center Tayabas
+                City Agriculture Office
               </p>
             </div>
           </div>

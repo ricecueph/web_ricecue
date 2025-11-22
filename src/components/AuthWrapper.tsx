@@ -45,27 +45,38 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
 
     initializeAuth();
 
-    // Mark that user is navigating away when they use back/forward
-    const handlePopState = () => {
-      sessionStorage.setItem('hasNavigatedAway', 'true');
-      window.location.reload(); // Force reload to trigger auth check
-    };
-
-    // Mark navigation on page unload
-    const handleBeforeUnload = () => {
-      if (auth.currentUser) {
-        sessionStorage.setItem('hasNavigatedAway', 'true');
+    // Check if this page load is from back/forward navigation
+    const checkNavigationType = () => {
+      const navEntries = performance.getEntriesByType('navigation');
+      if (navEntries.length > 0) {
+        const navEntry = navEntries[0] as PerformanceNavigationTiming;
+        // If it's back/forward navigation, expire the session
+        if (navEntry.type === 'back_forward') {
+          sessionStorage.setItem('hasNavigatedAway', 'true');
+        }
       }
     };
 
-    // Listen for browser back/forward button
-    window.addEventListener('popstate', handlePopState);
-    
-    // Listen for page unload (refresh, close, navigate away)
+    // Run check on mount
+    checkNavigationType();
+
+    // Mark navigation on page unload (but not for refresh)
+    const handleBeforeUnload = () => {
+      if (auth.currentUser) {
+        const navEntries = performance.getEntriesByType('navigation');
+        if (navEntries.length > 0) {
+          const navEntry = navEntries[0] as PerformanceNavigationTiming;
+          // Only mark as navigated away if it's NOT a refresh
+          if (navEntry.type !== 'reload') {
+            sessionStorage.setItem('hasNavigatedAway', 'true');
+          }
+        }
+      }
+    };
+
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
-      window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, []);
