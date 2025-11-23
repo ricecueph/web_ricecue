@@ -404,7 +404,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({
           <div className="p-6">
             <div className="bg-emerald-500/10 rounded-xl p-4 text-center">
               <p className="text-emerald-700 text-xs">Powered by RiceCue</p>
-              <p className="text-emerald-600 text-xs font-medium">Rice Leaf Disease Detection and Treatment Recommendation System</p>
+              <p className="text-emerald-600 text-xs font-medium">Rice Leaf Disease Detection & Monitoring System</p>
             </div>
           </div>
         )}

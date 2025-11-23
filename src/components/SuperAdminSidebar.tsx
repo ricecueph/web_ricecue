@@ -423,7 +423,7 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
             <div className="bg-green-500/20 rounded-xl p-4 text-center">
               <p className="text-green-100 text-xs">Powered by RiceCue</p>
               <p className="text-green-200 text-xs font-medium">
-                Rice Leaf Disease Detection and Treatment Recommendation System
+                Rice Leaf Disease Detection & Monitoring System
               </p>
             </div>
           </div>

@@ -751,7 +751,29 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
 
   // Download as CSV
   const downloadCSV = () => {
-    const exportData = sortedData.map(item => ({
+    // Filter out Healthy scans - only export disease cases
+    const diseaseData = sortedData.filter(item => item.diseaseName !== 'Healthy');
+    
+    const currentDate = new Date();
+    const formattedDate = currentDate.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    const formattedTime = currentDate.toLocaleTimeString('en-US', { 
+      hour: '2-digit', 
+      minute: '2-digit',
+      hour12: true 
+    });
+    
+    // Professional CSV with metadata header
+    let csvContent = '"RiceCue - Case Monitoring Report"\n';
+    csvContent += `"Generated:","${formattedDate} at ${formattedTime}"\n`;
+    csvContent += `"Total Disease Cases:","${diseaseData.length}"\n`;
+    csvContent += `"Filter Applied:","${activeFilter}"\n`;
+    csvContent += '\n';
+    
+    const exportData = diseaseData.map(item => ({
       'Farmer Name': formatFarmerName(item.farmerName),
       'Disease': item.diseaseName,
       'Severity': item.severity,
@@ -768,10 +790,8 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
     }));
     
     const headers = Object.keys(exportData[0] || {});
-    const csvContent = [
-      headers.join(','),
-      ...exportData.map(row => headers.map(header => `"${row[header as keyof typeof row]}"`).join(','))
-    ].join('\n');
+    csvContent += headers.map(h => `"${h}"`).join(',') + '\n';
+    csvContent += exportData.map(row => headers.map(header => `"${row[header as keyof typeof row]}"`).join(',')).join('\n');
     
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
@@ -887,20 +907,39 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
   // Download as PDF
   const downloadPDF = () => {
     const doc = new jsPDF();
-    const currentDate = new Date().toLocaleDateString();
-    const currentTime = new Date().toLocaleTimeString();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    let yOffset = 10;
     
-    // Add title
-    doc.setFontSize(18);
+    // Simple Header
+    doc.setFontSize(20);
     doc.setTextColor(40, 40, 40);
-    doc.text('Case Monitoring Report', 14, 20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('RiceCue - Case Monitoring Report', pageWidth / 2, yOffset + 5, { align: 'center' });
+    
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 100, 100);
+    doc.text('Rice Leaf Disease Detection & Monitoring System', pageWidth / 2, yOffset + 12, { align: 'center' });
+    
+    yOffset += 20;
     
     // Add metadata
-    doc.setFontSize(10);
-    doc.setTextColor(100, 100, 100);
-    doc.text(`Generated: ${currentDate} ${currentTime}`, 14, 28);
-    doc.text(`Filter: ${activeFilter}`, 14, 33);
-    doc.text(`Total Records: ${sortedData.length}`, 14, 38);
+    const currentDate = new Date().toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    const currentTime = new Date().toLocaleTimeString('en-US', { 
+      hour: '2-digit', 
+      minute: '2-digit',
+      hour12: true 
+    });
+    
+    doc.setFontSize(9);
+    doc.setTextColor(60, 60, 60);
+    doc.text(`Generated: ${currentDate} at ${currentTime}`, 14, yOffset + 5);
+    doc.text(`Filter: ${activeFilter}`, 14, yOffset + 10);
+    doc.text(`Total Records: ${sortedData.length}`, 14, yOffset + 15);
     
     // Prepare table data
     const tableData = sortedData.map(item => [
@@ -917,7 +956,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
     autoTable(doc, {
       head: [['Farmer', 'Disease', 'Severity', 'Location', 'Date', 'Damage', 'Status']],
       body: tableData,
-      startY: 45,
+      startY: yOffset + 20,
       styles: {
         fontSize: 8,
         cellPadding: 2,
@@ -939,19 +978,38 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
         5: { cellWidth: 18 }, // Damage
         6: { cellWidth: 20 }, // Status
       },
-      didDrawPage: (data) => {
-        // Footer
-        const pageCount = doc.getNumberOfPages();
-        doc.setFontSize(8);
-        doc.setTextColor(150);
-        doc.text(
-          `Page ${data.pageNumber} of ${pageCount}`,
-          doc.internal.pageSize.width / 2,
-          doc.internal.pageSize.height - 10,
-          { align: 'center' }
-        );
-      },
     });
+    
+    // Add professional footer to all pages
+    const pageCount = doc.getNumberOfPages();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const footerDate = new Date();
+    const formattedDate = footerDate.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    
+    for (let i = 1; i <= pageCount; i++) {
+      doc.setPage(i);
+      
+      // Footer line
+      doc.setDrawColor(200, 200, 200);
+      doc.line(15, pageHeight - 15, pageWidth - 15, pageHeight - 15);
+      
+      // Footer text
+      doc.setFontSize(8);
+      doc.setTextColor(120, 120, 120);
+      doc.setFont('helvetica', 'normal');
+      doc.text('RiceCue - FITS Tayabas City', 15, pageHeight - 10);
+      doc.text(
+        `Page ${i} of ${pageCount}`,
+        pageWidth / 2,
+        pageHeight - 10,
+        { align: 'center' }
+      );
+      doc.text(formattedDate, pageWidth - 15, pageHeight - 10, { align: 'right' });
+    }
     
     // Save the PDF
     const fileName = `Case_Monitoring_Report_${new Date().toISOString().split('T')[0]}.pdf`;
@@ -1201,7 +1259,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
 
               {/* Download Menu Dropdown */}
               {showDownloadMenu && (
-                <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
+                <div className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
                   <div className="py-2">
                     <button
                       onClick={downloadCSV}
@@ -1209,8 +1267,8 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                     >
                       <FileDown className="w-4 h-4 text-green-600" />
                       <div>
-                        <div className="font-medium">Export Data as CSV</div>
-                        <div className="text-xs text-gray-500">Download all case records</div>
+                        <div className="font-medium">Export Disease Cases (CSV)</div>
+                        <div className="text-xs text-gray-500">All disease records with details</div>
                       </div>
                     </button>
 
@@ -1220,8 +1278,8 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                     >
                       <FileDown className="w-4 h-4 text-green-600" />
                       <div>
-                        <div className="font-medium">Export Data as Excel</div>
-                        <div className="text-xs text-gray-500">Download all case records</div>
+                        <div className="font-medium">Export Disease Cases (Excel)</div>
+                        <div className="text-xs text-gray-500">All disease records formatted</div>
                       </div>
                     </button>
 
@@ -1231,8 +1289,8 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                     >
                       <FileDown className="w-4 h-4 text-red-600" />
                       <div>
-                        <div className="font-medium">Export Data as PDF</div>
-                        <div className="text-xs text-gray-500">Download formatted report</div>
+                        <div className="font-medium">Export Report (PDF)</div>
+                        <div className="text-xs text-gray-500">Formatted disease report</div>
                       </div>
                     </button>
 

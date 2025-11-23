@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Eye, EyeOff, CheckCircle, XCircle, AlertCircle, X } from 'lucide-react';
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { doc, getDoc, collection, setDoc } from "firebase/firestore";
@@ -20,11 +20,8 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'admin' | 'super_admin'>('admin');
   const [showPassword, setShowPassword] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [detectedRole, setDetectedRole] = useState<'admin' | 'super_admin' | null>(null);
-  const [checkingEmail, setCheckingEmail] = useState(false);
 
   const handleForgotPassword = () => {
     onForgotPassword();
@@ -44,16 +41,7 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
     setToasts(prev => prev.filter(toast => toast.id !== id));
   };
 
-  useEffect(() => {
-    const handleScroll = () => {
-      if (window.innerWidth < 768) {
-        setScrolled(window.scrollY > 20);
-      }
-    };
 
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,6 +98,15 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
         
         // Role matches - allow login
         const roleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
+        
+        // Clear any stale session flags and set up new session
+        sessionStorage.clear();
+        localStorage.removeItem('activeTabId'); // Clear any previous active tab
+        
+        const newTabId = `tab_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        sessionStorage.setItem('tabId', newTabId);
+        sessionStorage.setItem('activeSession', 'true');
+        localStorage.setItem('activeTabId', newTabId); // Register this tab as active
         
         // Log successful login activity
         try {

@@ -634,20 +634,39 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
 
   const handleExportToPDF = async () => {
     const doc = new jsPDF();
-    const currentDate = new Date().toLocaleDateString();
-    const currentTime = new Date().toLocaleTimeString();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    let yOffset = 10;
     
-    // Add title
-    doc.setFontSize(18);
+    // Simple Header
+    doc.setFontSize(20);
     doc.setTextColor(40, 40, 40);
-    doc.text('Administrator Management Report', 14, 20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('RiceCue - Administrator Management Report', pageWidth / 2, yOffset + 5, { align: 'center' });
+    
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 100, 100);
+    doc.text('Rice Leaf Disease Detection & Monitoring System', pageWidth / 2, yOffset + 12, { align: 'center' });
+    
+    yOffset += 20;
     
     // Add metadata
-    doc.setFontSize(10);
-    doc.setTextColor(100, 100, 100);
-    doc.text(`Generated: ${currentDate} ${currentTime}`, 14, 28);
-    doc.text(`Filter: ${activeTab}`, 14, 33);
-    doc.text(`Total Records: ${filteredAdmins.length}`, 14, 38);
+    const currentDate = new Date().toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    const currentTime = new Date().toLocaleTimeString('en-US', { 
+      hour: '2-digit', 
+      minute: '2-digit',
+      hour12: true 
+    });
+    
+    doc.setFontSize(9);
+    doc.setTextColor(60, 60, 60);
+    doc.text(`Generated: ${currentDate} at ${currentTime}`, 14, yOffset + 5);
+    doc.text(`Filter: ${activeTab}`, 14, yOffset + 10);
+    doc.text(`Total Records: ${filteredAdmins.length}`, 14, yOffset + 15);
     
     // Prepare table data
     const tableData = filteredAdmins.map(admin => [
@@ -663,7 +682,7 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
     autoTable(doc, {
       head: [['Name', 'Role', 'Barangay', 'Mobile No.', 'Email', 'Status']],
       body: tableData,
-      startY: 45,
+      startY: yOffset + 20,
       styles: {
         fontSize: 8,
         cellPadding: 3,
@@ -684,19 +703,38 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
         4: { cellWidth: 45 }, // Email
         5: { cellWidth: 20 }, // Status
       },
-      didDrawPage: (data) => {
-        // Footer
-        const pageCount = doc.getNumberOfPages();
-        doc.setFontSize(8);
-        doc.setTextColor(150);
-        doc.text(
-          `Page ${data.pageNumber} of ${pageCount}`,
-          doc.internal.pageSize.width / 2,
-          doc.internal.pageSize.height - 10,
-          { align: 'center' }
-        );
-      },
     });
+    
+    // Add professional footer to all pages
+    const pageCount = doc.getNumberOfPages();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const footerDate = new Date();
+    const formattedDate = footerDate.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    
+    for (let i = 1; i <= pageCount; i++) {
+      doc.setPage(i);
+      
+      // Footer line
+      doc.setDrawColor(200, 200, 200);
+      doc.line(15, pageHeight - 15, pageWidth - 15, pageHeight - 15);
+      
+      // Footer text
+      doc.setFontSize(8);
+      doc.setTextColor(120, 120, 120);
+      doc.setFont('helvetica', 'normal');
+      doc.text('RiceCue - FITS Tayabas City', 15, pageHeight - 10);
+      doc.text(
+        `Page ${i} of ${pageCount}`,
+        pageWidth / 2,
+        pageHeight - 10,
+        { align: 'center' }
+      );
+      doc.text(formattedDate, pageWidth - 15, pageHeight - 10, { align: 'right' });
+    }
     
     // Save the PDF
     const fileName = `${activeTab}_Admins_Report_${new Date().toISOString().split('T')[0]}.pdf`;
@@ -1047,7 +1085,7 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                 
                 {/* Export Menu Dropdown */}
                 {showExportMenu && (
-                  <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
+                  <div className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
                     <div className="py-2">
                       {/* Export as CSV */}
                       <button
@@ -1056,8 +1094,8 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
                       >
                         <FileDown className="w-4 h-4 text-green-600" />
                         <div>
-                          <div className="font-medium">Export Data as CSV</div>
-                          <div className="text-xs text-gray-500">Download all admin records</div>
+                          <div className="font-medium">Export Admin Data (CSV)</div>
+                          <div className="text-xs text-gray-500">All admin records with details</div>
                         </div>
                       </button>
                       

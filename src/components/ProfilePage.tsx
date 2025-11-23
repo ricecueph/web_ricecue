@@ -817,19 +817,38 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
   // Export logs to PDF
   const handleExportLogsToPDF = async () => {
     const pdf = new jsPDF();
-    const currentDate = new Date().toLocaleDateString();
-    const currentTime = new Date().toLocaleTimeString();
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    let yOffset = 10;
     
-    // Add title
-    pdf.setFontSize(18);
+    // Simple Header
+    pdf.setFontSize(20);
     pdf.setTextColor(40, 40, 40);
-    pdf.text('Activity Logs Report', 14, 20);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('RiceCue - Activity Logs Report', pageWidth / 2, yOffset + 5, { align: 'center' });
+    
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setTextColor(100, 100, 100);
+    pdf.text('Rice Leaf Disease Detection & Monitoring System', pageWidth / 2, yOffset + 12, { align: 'center' });
+    
+    yOffset += 20;
     
     // Add metadata
-    pdf.setFontSize(10);
-    pdf.setTextColor(100, 100, 100);
-    pdf.text(`Generated: ${currentDate} ${currentTime}`, 14, 28);
-    pdf.text(`Total Records: ${activityLogs.length}`, 14, 33);
+    const currentDate = new Date().toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    const currentTime = new Date().toLocaleTimeString('en-US', { 
+      hour: '2-digit', 
+      minute: '2-digit',
+      hour12: true 
+    });
+    
+    pdf.setFontSize(9);
+    pdf.setTextColor(60, 60, 60);
+    pdf.text(`Generated: ${currentDate} at ${currentTime}`, 14, yOffset + 5);
+    pdf.text(`Total Records: ${activityLogs.length}`, 14, yOffset + 10);
     
     // Prepare table data
     const tableData = activityLogs.map(log => [
@@ -845,7 +864,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
     autoTable(pdf, {
       head: [['User Name', 'Email', 'Role', 'Action', 'Timestamp', 'Status']],
       body: tableData,
-      startY: 40,
+      startY: yOffset + 15,
       styles: {
         fontSize: 8,
         cellPadding: 2,
@@ -866,19 +885,38 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
         4: { cellWidth: 30 }, // Timestamp
         5: { cellWidth: 20 }, // Status
       },
-      didDrawPage: (data) => {
-        // Footer
-        const pageCount = pdf.getNumberOfPages();
-        pdf.setFontSize(8);
-        pdf.setTextColor(150);
-        pdf.text(
-          `Page ${data.pageNumber} of ${pageCount}`,
-          pdf.internal.pageSize.width / 2,
-          pdf.internal.pageSize.height - 10,
-          { align: 'center' }
-        );
-      },
     });
+    
+    // Add professional footer to all pages
+    const pageCount = pdf.getNumberOfPages();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const footerDate = new Date();
+    const formattedDate = footerDate.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
+    
+    for (let i = 1; i <= pageCount; i++) {
+      pdf.setPage(i);
+      
+      // Footer line
+      pdf.setDrawColor(200, 200, 200);
+      pdf.line(15, pageHeight - 15, pageWidth - 15, pageHeight - 15);
+      
+      // Footer text
+      pdf.setFontSize(8);
+      pdf.setTextColor(120, 120, 120);
+      pdf.setFont('helvetica', 'normal');
+      pdf.text('RiceCue - FITS Tayabas City', 15, pageHeight - 10);
+      pdf.text(
+        `Page ${i} of ${pageCount}`,
+        pageWidth / 2,
+        pageHeight - 10,
+        { align: 'center' }
+      );
+      pdf.text(formattedDate, pageWidth - 15, pageHeight - 10, { align: 'right' });
+    }
     
     // Save the PDF
     const fileName = `Activity_Logs_Report_${new Date().toISOString().split('T')[0]}.pdf`;
@@ -1482,7 +1520,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                           
                           {/* Export Menu Dropdown */}
                           {showExportMenu && (
-                            <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
+                            <div className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-xl border border-gray-200 z-50">
                               <div className="py-2">
                                 {/* Export as CSV */}
                                 <button
@@ -1491,8 +1529,8 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                                 >
                                   <FileDown className="w-4 h-4 text-green-600" />
                                   <div>
-                                    <div className="font-medium">Export Data as CSV</div>
-                                    <div className="text-xs text-gray-500">Download all activity logs</div>
+                                    <div className="font-medium">Export Activity Logs (CSV)</div>
+                                    <div className="text-xs text-gray-500">All activity records with details</div>
                                   </div>
                                 </button>
                                 
@@ -1527,8 +1565,8 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ user, db, auth, onLogout, onB
                                 >
                                   <FileDown className="w-4 h-4 text-blue-600" />
                                   <div>
-                                    <div className="font-medium">Export Summary as CSV</div>
-                                    <div className="text-xs text-gray-500">Download statistics summary</div>
+                                    <div className="font-medium">Export Summary (CSV)</div>
+                                    <div className="text-xs text-gray-500">Statistics & activity counts</div>
                                   </div>
                                 </button>
                               </div>

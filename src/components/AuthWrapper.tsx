@@ -21,19 +21,7 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
   const [showForgotPasswordView, setShowForgotPasswordView] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
-  // Check if user navigated away and came back
-  useEffect(() => {
-    const checkNavigationState = async () => {
-      const hasNavigatedAway = sessionStorage.getItem('hasNavigatedAway');
-      if (hasNavigatedAway === 'true' && auth.currentUser) {
-        await auth.signOut();
-        sessionStorage.removeItem('hasNavigatedAway');
-        setStatusMessage('Session expired. Please log in again.');
-      }
-    };
-    checkNavigationState();
-  }, []);
-
+  // Initialize auth and handle navigation-based session expiry
   useEffect(() => {
     const initializeAuth = async () => {
       try {
@@ -45,61 +33,127 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
 
     initializeAuth();
 
-    // Check if this page load is from back/forward navigation
-    const checkNavigationType = () => {
+    // Detect duplicate tabs using localStorage
+    const checkDuplicateTab = () => {
+      const activeSession = sessionStorage.getItem('activeSession');
+      const tabId = sessionStorage.getItem('tabId');
+      
+      // If we have an active session and tabId, check if this is a duplicate
+      if (activeSession === 'true' && tabId) {
+        // Check if this tab ID is already registered in localStorage
+        const registeredTabId = localStorage.getItem('activeTabId');
+        
+        if (registeredTabId && registeredTabId !== tabId) {
+          // Another tab is already active - this is a duplicate
+          if (auth.currentUser) {
+            auth.signOut().then(() => {
+              setStatusMessage('Session expired. Please log in again.');
+            });
+            sessionStorage.clear();
+            return true;
+          }
+        } else if (!registeredTabId) {
+          // Register this tab as the active one
+          localStorage.setItem('activeTabId', tabId);
+        }
+      }
+      return false;
+    };
+
+    // Run duplicate check
+    if (checkDuplicateTab()) {
+      return;
+    }
+
+    // Generate unique tab ID if not exists
+    let tabId = sessionStorage.getItem('tabId');
+    if (!tabId) {
+      tabId = `tab_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      sessionStorage.setItem('tabId', tabId);
+    }
+
+    // Handle page show event (fires on back/forward navigation from bfcache)
+    const handlePageShow = async (event: PageTransitionEvent) => {
+      // Check if page was restored from bfcache (back/forward navigation)
+      if (event.persisted) {
+        // Page was loaded from cache - this is back/forward navigation
+        if (auth.currentUser) {
+          await auth.signOut();
+          setStatusMessage('Session expired. Please log in again.');
+          window.location.reload(); // Force a full reload to show login screen
+        }
+        return;
+      }
+
+      // Check navigation type on initial page load
       const navEntries = performance.getEntriesByType('navigation');
       if (navEntries.length > 0) {
         const navEntry = navEntries[0] as PerformanceNavigationTiming;
-        // If it's back/forward navigation, expire the session
-        if (navEntry.type === 'back_forward') {
-          sessionStorage.setItem('hasNavigatedAway', 'true');
+        
+        // If back/forward navigation, expire session immediately
+        if (navEntry.type === 'back_forward' && auth.currentUser) {
+          await auth.signOut();
+          setStatusMessage('Session expired. Please log in again.');
+          window.location.reload();
+          return;
+        }
+        
+        // If reload (refresh), clear any stale flags and allow session to continue
+        if (navEntry.type === 'reload') {
+          sessionStorage.removeItem('hasNavigatedAway');
         }
       }
     };
 
-    // Run check on mount
-    checkNavigationType();
-
-    // Mark navigation on page unload (but not for refresh)
+    // Handle page unload - mark session for expiry and clear active tab
     const handleBeforeUnload = () => {
       if (auth.currentUser) {
-        const navEntries = performance.getEntriesByType('navigation');
-        if (navEntries.length > 0) {
-          const navEntry = navEntries[0] as PerformanceNavigationTiming;
-          // Only mark as navigated away if it's NOT a refresh
-          if (navEntry.type !== 'reload') {
-            sessionStorage.setItem('hasNavigatedAway', 'true');
-          }
+        sessionStorage.setItem('hasNavigatedAway', 'true');
+        
+        // Clear active tab ID from localStorage when closing/navigating away
+        const tabId = sessionStorage.getItem('tabId');
+        const activeTabId = localStorage.getItem('activeTabId');
+        if (tabId && tabId === activeTabId) {
+          localStorage.removeItem('activeTabId');
         }
       }
     };
 
+    // Check for duplicate tabs when tab becomes visible
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && auth.currentUser) {
+        const tabId = sessionStorage.getItem('tabId');
+        const activeTabId = localStorage.getItem('activeTabId');
+        
+        // If there's a different active tab, this is a duplicate
+        if (activeTabId && tabId && activeTabId !== tabId) {
+          auth.signOut().then(() => {
+            setStatusMessage('Session expired. Please log in again.');
+            window.location.reload();
+          });
+        }
+      }
+    };
+
+    // Trigger initial check
+    handlePageShow({ persisted: false } as PageTransitionEvent);
+
+    window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setLoading(true);
-      setStatusMessage('');
       
       if (user) {
-        // Check if this is a returning session (back/forward navigation)
-        const hasNavigatedAway = sessionStorage.getItem('hasNavigatedAway');
-        if (hasNavigatedAway === 'true') {
-          await auth.signOut();
-          sessionStorage.removeItem('hasNavigatedAway');
-          setStatusMessage('Session expired. Please log in again.');
-          setAuthUser(null);
-          setUserRole(null);
-          setAccountStatus(null);
-          setLoading(false);
-          return;
-        }
-        
         // Mark this as an active session
         sessionStorage.setItem('activeSession', 'true');
         try {
@@ -235,9 +289,16 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
 
   const handleLogout = async () => {
     try {
+      const tabId = sessionStorage.getItem('tabId');
+      const activeTabId = localStorage.getItem('activeTabId');
+      
+      // Clear localStorage if this is the active tab
+      if (tabId && tabId === activeTabId) {
+        localStorage.removeItem('activeTabId');
+      }
+      
       await auth.signOut();
-      sessionStorage.removeItem('activeSession');
-      sessionStorage.removeItem('hasNavigatedAway');
+      sessionStorage.clear();
       setStatusMessage('');
     } catch (error) {
       console.error("Error signing out:", error);
