@@ -31,16 +31,14 @@ interface FilterState {
   selectedSeverity: string[];
 }
 
-// Reverse geocoding function
+// Mapbox API Key
+const MAPBOX_ACCESS_TOKEN = 'pk.eyJ1IjoicmljZWN1ZS10YXlhYmFzIiwiYSI6ImNtaWNqaG5nazFqMWwybW9zb3lpd3VhcHgifQ.DCrDX-CodWRnbAIwAdZCSQ';
+
+// Reverse geocoding function using Mapbox
 const reverseGeocode = async (lat: number, lng: number, fallbackBarangay?: string): Promise<string> => {
   try {
     const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-      {
-        headers: {
-          'User-Agent': 'RiceCueApp/1.0'
-        }
-      }
+      `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}&types=locality,place,neighborhood`
     );
     
     if (!response.ok) {
@@ -49,17 +47,14 @@ const reverseGeocode = async (lat: number, lng: number, fallbackBarangay?: strin
     
     const data = await response.json();
     
-    const address = data.address || {};
-    const barangay = address.village || 
-                    address.suburb || 
-                    address.neighbourhood || 
-                    address.hamlet || 
-                    address.city_district ||
-                    address.municipality ||
-                    fallbackBarangay ||
-                    '';
+    if (data.features && data.features.length > 0) {
+      // Try to find the most specific location (neighborhood, locality, or place)
+      const feature = data.features[0];
+      const barangay = feature.text || feature.place_name || fallbackBarangay || '';
+      return barangay;
+    }
     
-    return barangay;
+    return fallbackBarangay || '';
   } catch (error) {
     console.error('Reverse geocoding error:', error);
     return fallbackBarangay || '';
@@ -990,31 +985,28 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
     const currentYear = currentDate.getFullYear();
     
     if (period === 'day') {
-      // Last 30 days
+      // Last 14 days
       const labels: string[] = [];
-      for (let i = 29; i >= 0; i--) {
+      for (let i = 13; i >= 0; i--) {
         const date = new Date(currentDate);
         date.setDate(date.getDate() - i);
         labels.push(`${date.getMonth() + 1}/${date.getDate()}`);
       }
-      return { labels, periods: 30 };
+      return { labels, periods: 14 };
     } else if (period === 'week') {
-      // Last 12 weeks
+      // Last 5 weeks - sequential numbering
       const labels: string[] = [];
-      for (let i = 11; i >= 0; i--) {
-        const weekDate = new Date(currentDate);
-        weekDate.setDate(weekDate.getDate() - (i * 7));
-        const weekNum = Math.ceil((weekDate.getDate() + new Date(weekDate.getFullYear(), weekDate.getMonth(), 1).getDay()) / 7);
-        labels.push(`W${weekNum}`);
-      }
-      return { labels, periods: 12 };
-    } else if (period === 'year') {
-      // Last 5 years
-      const labels: string[] = [];
-      for (let i = 4; i >= 0; i--) {
-        labels.push((currentYear - i).toString());
+      for (let i = 1; i <= 5; i++) {
+        labels.push(`Week ${i}`);
       }
       return { labels, periods: 5 };
+    } else if (period === 'year') {
+      // Last 4 years (3 years before + current year)
+      const labels: string[] = [];
+      for (let i = 3; i >= 0; i--) {
+        labels.push((currentYear - i).toString());
+      }
+      return { labels, periods: 4 };
     } else {
       // Default: months
       return { 
@@ -1033,16 +1025,17 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       // Calculate days back from current day
       const diffTime = currentDate.getTime() - date.getTime();
       const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-      return 29 - diffDays; // Reverse index (most recent = 29)
+      return 13 - diffDays; // Reverse index (most recent = 13)
     } else if (period === 'week') {
       // Calculate weeks back from current week
       const diffTime = currentDate.getTime() - date.getTime();
       const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
       const weeksBack = Math.floor(diffDays / 7);
-      return 11 - weeksBack; // Reverse index (most recent = 11)
+      return 4 - weeksBack; // Reverse index (most recent = 4)
     } else if (period === 'year') {
       const year = date.getFullYear();
-      const yearIndex = 4 - (currentYear - year);
+      const startYear = currentYear - 3;
+      const yearIndex = year - startYear;
       return yearIndex;
     } else {
       // Month
@@ -1294,6 +1287,13 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
                 ticks: {
                   font: {
                     size: 11
+                  },
+                  stepSize: 1,
+                  callback: function(value: string | number) {
+                    const numValue = typeof value === 'string' ? parseFloat(value) : value;
+                    if (Math.floor(numValue) === numValue) {
+                      return numValue;
+                    }
                   }
                 }
               }
@@ -1488,6 +1488,13 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
                 ticks: {
                   font: {
                     size: 11
+                  },
+                  stepSize: 1,
+                  callback: function(value: string | number) {
+                    const numValue = typeof value === 'string' ? parseFloat(value) : value;
+                    if (Math.floor(numValue) === numValue) {
+                      return numValue;
+                    }
                   }
                 }
               }
@@ -1552,6 +1559,13 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
                 ticks: {
                   font: {
                     size: 11
+                  },
+                  stepSize: 1,
+                  callback: function(value: string | number) {
+                    const numValue = typeof value === 'string' ? parseFloat(value) : value;
+                    if (Math.floor(numValue) === numValue) {
+                      return numValue;
+                    }
                   }
                 }
               }

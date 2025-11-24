@@ -4,10 +4,11 @@ import { collection, getDocs, query, orderBy, limit, Timestamp, collectionGroup,
 import { db } from "../firebaseauth/myfirebase";
 import { Chart as ChartJS, registerables } from 'chart.js';
 
-import { MapContainer, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, TileLayer, useMap, Polygon } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import "leaflet.heat";
 import L from "leaflet";
+import { tayabasCityBoundary } from '../data/tayabasCityBoundary';
 
 // Register Chart.js components
 ChartJS.register(...registerables);
@@ -66,7 +67,10 @@ const setCachedLocation = (lat: number, lng: number, location: string) => {
   geocodeCache.set(key, location);
 };
 
-// Reverse geocoding function with in-memory caching
+// Mapbox API Key
+const MAPBOX_ACCESS_TOKEN = 'pk.eyJ1IjoicmljZWN1ZS10YXlhYmFzIiwiYSI6ImNtaWNqaG5nazFqMWwybW9zb3lpd3VhcHgifQ.DCrDX-CodWRnbAIwAdZCSQ';
+
+// Reverse geocoding function with in-memory caching using Mapbox
 const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
   const cached = getCachedLocation(lat, lng);
   if (cached) {
@@ -74,14 +78,9 @@ const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
   }
 
   try {
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    // No need for delay with Mapbox - better rate limits
     const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-      {
-        headers: {
-          'User-Agent': 'RiceCueApp/1.0'
-        }
-      }
+      `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}&types=locality,place,neighborhood`
     );
     
     if (!response.ok) {
@@ -89,34 +88,27 @@ const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
     }
     
     const data = await response.json();
-    const address = data.address || {};
-    const barangay = address.village || 
-                    address.suburb || 
-                    address.neighbourhood || 
-                    address.hamlet || 
-                    address.city_district ||
-                    address.municipality ||
-                    '';
     
-    setCachedLocation(lat, lng, barangay);
-    return barangay;
+    if (data.features && data.features.length > 0) {
+      const feature = data.features[0];
+      const barangay = feature.text || feature.place_name || '';
+      setCachedLocation(lat, lng, barangay);
+      return barangay;
+    }
+    
+    return '';
   } catch (error) {
     console.error('Reverse geocoding error:', error);
     return '';
   }
 };
 
-// Forward geocoding function to get coordinates from barangay name
+// Forward geocoding function using Mapbox
 const forwardGeocode = async (barangay: string): Promise<{ lat: number; lng: number } | null> => {
   try {
     const searchQuery = `${barangay}, Tayabas City, Quezon, Philippines`;
     const response = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1`,
-      {
-        headers: {
-          'User-Agent': 'RiceCueApp/1.0'
-        }
-      }
+      `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(searchQuery)}.json?access_token=${MAPBOX_ACCESS_TOKEN}&limit=1`
     );
     
     if (!response.ok) {
@@ -125,11 +117,9 @@ const forwardGeocode = async (barangay: string): Promise<{ lat: number; lng: num
     
     const data = await response.json();
     
-    if (data && data.length > 0) {
-      return {
-        lat: parseFloat(data[0].lat),
-        lng: parseFloat(data[0].lon)
-      };
+    if (data.features && data.features.length > 0) {
+      const [lng, lat] = data.features[0].center;
+      return { lat, lng };
     }
     
     return null;
@@ -981,9 +971,24 @@ const Overview: React.FC = () => {
               style={{ height: "100%", width: "100%" }}
             >
               <TileLayer
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                attribution="&copy; OpenStreetMap contributors"
+                url={`https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/{z}/{x}/{y}?access_token=${MAPBOX_ACCESS_TOKEN}`}
+                attribution='&copy; <a href="https://www.mapbox.com/">Mapbox</a>'
+                tileSize={512}
+                zoomOffset={-1}
               />
+              
+              {/* Tayabas City Boundary */}
+              <Polygon
+                positions={tayabasCityBoundary.geometry.coordinates[0].map(coord => [coord[1], coord[0]])}
+                pathOptions={{
+                  color: '#22c55e',
+                  weight: 3,
+                  opacity: 0.8,
+                  fillColor: '#22c55e',
+                  fillOpacity: 0.05
+                }}
+              />
+              
               <RealTimeHeatmapLayer diseaseLocations={diseaseLocations} />
             </MapContainer>
           )}

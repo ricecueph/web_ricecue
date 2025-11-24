@@ -50,21 +50,40 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
     { id: 'announcement', label: 'Announcement', icon: Bell },
   ];
 
-  // Get last viewed timestamps from localStorage
-  const getLastViewed = (section: string): Date => {
-    const stored = localStorage.getItem(`lastViewed_${section}`);
-    return stored ? new Date(stored) : new Date(0); // Return epoch if never viewed
-  };
+  // Get last viewed timestamps from Firestore
+  const getLastViewed = useCallback(async (section: string): Promise<Date> => {
+    if (!db || !user?.uid) return new Date(0);
+    
+    try {
+      const userDocRef = doc(db, 'admins', user.uid);
+      const userDoc = await getDoc(userDocRef);
+      
+      if (userDoc.exists()) {
+        const data = userDoc.data();
+        const lastViewed = data[`lastViewed_${section}`];
+        
+        if (lastViewed?.toDate) {
+          return lastViewed.toDate();
+        } else if (lastViewed) {
+          return new Date(lastViewed);
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching last viewed timestamp:', error);
+    }
+    
+    return new Date(0); // Return epoch if never viewed
+  }, [db, user]);
 
   // Fetch new counts for notifications
   const fetchNewCounts = useCallback(async () => {
     if (!db) return;
 
     try {
-      // Get last viewed timestamps
-      const lastViewedFarmers = getLastViewed('farmers');
-      const lastViewedMonitoring = getLastViewed('monitoring');
-      const lastViewedAdmins = getLastViewed('admins');
+      // Get last viewed timestamps from Firestore
+      const lastViewedFarmers = await getLastViewed('farmers');
+      const lastViewedMonitoring = await getLastViewed('monitoring');
+      const lastViewedAdmins = await getLastViewed('admins');
 
       // Count new farmers (only those created after last view)
       const usersSnapshot = await getDocs(collection(db, 'users'));
@@ -121,18 +140,31 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
     } catch (error) {
       console.error('Error fetching new counts:', error);
     }
-  }, [db]);
+  }, [db, getLastViewed]);
 
-  // Update last viewed timestamp when tab changes
+  // Update last viewed timestamp in Firestore when tab changes
   useEffect(() => {
-    if (activeTab === 'farmers' || activeTab === 'monitoring' || activeTab === 'admins') {
-      localStorage.setItem(`lastViewed_${activeTab}`, new Date().toISOString());
-      // Refresh counts after marking as viewed
-      setTimeout(() => {
-        fetchNewCounts();
-      }, 100);
-    }
-  }, [activeTab, fetchNewCounts]);
+    const updateLastViewed = async () => {
+      if ((activeTab === 'farmers' || activeTab === 'monitoring' || activeTab === 'admins') && db && user?.uid) {
+        try {
+          const { updateDoc, serverTimestamp } = await import('firebase/firestore');
+          const userDocRef = doc(db, 'admins', user.uid);
+          await updateDoc(userDocRef, {
+            [`lastViewed_${activeTab}`]: serverTimestamp()
+          });
+          
+          // Refresh counts after marking as viewed
+          setTimeout(() => {
+            fetchNewCounts();
+          }, 100);
+        } catch (error) {
+          console.error('Error updating last viewed timestamp:', error);
+        }
+      }
+    };
+    
+    updateLastViewed();
+  }, [activeTab, db, user, fetchNewCounts]);
 
   useEffect(() => {
     fetchNewCounts();
@@ -423,7 +455,7 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
             <div className="bg-green-500/20 rounded-xl p-4 text-center">
               <p className="text-green-100 text-xs">Powered by RiceCue</p>
               <p className="text-green-200 text-xs font-medium">
-                Rice Leaf Disease Detection & Monitoring System
+                Rice Leaf Disease Detection and Treatment Recommendation System
               </p>
             </div>
           </div>

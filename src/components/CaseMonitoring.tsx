@@ -55,16 +55,14 @@ interface FilterState {
   selectedSeverity: string[];
 }
 
-// Reverse geocoding function
+// Mapbox API Key
+const MAPBOX_ACCESS_TOKEN = 'pk.eyJ1IjoicmljZWN1ZS10YXlhYmFzIiwiYSI6ImNtaWNqaG5nazFqMWwybW9zb3lpd3VhcHgifQ.DCrDX-CodWRnbAIwAdZCSQ';
+
+// Reverse geocoding function using Mapbox
 const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
   try {
     const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-      {
-        headers: {
-          'User-Agent': 'RiceCueApp/1.0'
-        }
-      }
+      `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}&types=locality,place,neighborhood`
     );
     
     if (!response.ok) {
@@ -73,16 +71,14 @@ const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
     
     const data = await response.json();
     
-    const address = data.address || {};
-    const barangay = address.village || 
-                    address.suburb || 
-                    address.neighbourhood || 
-                    address.hamlet || 
-                    address.city_district ||
-                    address.municipality ||
-                    'Unknown Location';
+    if (data.features && data.features.length > 0) {
+      // Try to find the most specific location (neighborhood, locality, or place)
+      const feature = data.features[0];
+      const barangay = feature.text || feature.place_name || 'Unknown Location';
+      return barangay;
+    }
     
-    return barangay;
+    return 'Location unavailable';
   } catch (error) {
     console.error('Reverse geocoding error:', error);
     return 'Location unavailable';
@@ -130,6 +126,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
   const [selectedCase, setSelectedCase] = useState<CaseData | null>(null);
   const [showViewModal, setShowViewModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showImageModal, setShowImageModal] = useState(false);
   const [caseToDelete, setCaseToDelete] = useState<CaseData | null>(null);
   const [imageLoading, setImageLoading] = useState(true);
   const [imageError, setImageError] = useState(false);
@@ -1785,6 +1782,30 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
           </div>
         )}
 
+        {/* Full Size Image Modal */}
+        {showImageModal && selectedCase && selectedCase.firebaseImageUrl && (
+          <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-[60]">
+            <div className="relative max-w-4xl max-h-[90vh] mx-4">
+              <button 
+                onClick={() => setShowImageModal(false)}
+                className="absolute -top-10 right-0 text-white hover:text-gray-300 text-2xl z-10"
+              >
+                ✕
+              </button>
+              <img
+                src={selectedCase.firebaseImageUrl}
+                alt="Disease Scan - Full View"
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-2xl"
+              />
+              <div className="absolute bottom-0 left-0 right-0 bg-black bg-opacity-50 text-white p-3 rounded-b-lg">
+                <p className="text-sm">{selectedCase.diseaseName} - {formatFarmerName(selectedCase.farmerName)}</p>
+                <p className="text-xs text-gray-300">Scanned on {formatDate(selectedCase.dateScanned)}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* View Modal */}
         {showViewModal && selectedCase && (
           <div 
@@ -1806,7 +1827,11 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
               {/* Top Section with Image & Basic Info */}
               <div className="flex flex-col sm:flex-row items-start gap-4 border-b pb-4 mb-4">
                 {selectedCase.firebaseImageUrl ? (
-                  <div className="w-full sm:w-48 h-40 flex-shrink-0">
+                  <div 
+                    className="w-full sm:w-48 h-40 flex-shrink-0 cursor-pointer" 
+                    onClick={() => !imageError && !imageLoading && setShowImageModal(true)}
+                    title="Click to view full image"
+                  >
                     {imageLoading && !imageError && (
                       <div className="w-full h-full flex items-center justify-center bg-gray-300 rounded-md animate-pulse">
                         <ImageIcon className="w-12 h-12 text-gray-400" />
@@ -1823,6 +1848,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                           target="_blank" 
                           rel="noopener noreferrer"
                           className="text-xs text-blue-600 hover:underline"
+                          onClick={(e) => e.stopPropagation()}
                         >
                           Open in new tab
                         </a>
@@ -1834,7 +1860,7 @@ const CaseMonitoring: React.FC<CaseMonitoringProps> = ({ db, currentUser }) => {
                         src={selectedCase.firebaseImageUrl} 
                         alt="Disease scan"
                         referrerPolicy="no-referrer"
-                        className={`w-full h-full object-cover rounded-md border border-gray-300 shadow-sm transition-opacity ${
+                        className={`w-full h-full object-cover rounded-md border border-gray-300 shadow-sm hover:shadow-md transition-all ${
                           imageLoading ? 'opacity-0 absolute' : 'opacity-100'
                         }`}
                         onLoad={() => {
