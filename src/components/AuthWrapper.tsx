@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { onAuthStateChanged, User, setPersistence, browserSessionPersistence } from 'firebase/auth';
+import { onAuthStateChanged, User, setPersistence, browserLocalPersistence } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, Firestore, updateDoc } from 'firebase/firestore';
 import { auth } from '../firebaseauth/myfirebase';
 import Login from './Login';
@@ -21,56 +21,17 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
   const [showForgotPasswordView, setShowForgotPasswordView] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
-  // Initialize auth and handle navigation-based session expiry
+  // Initialize auth with local persistence to keep users logged in across page refreshes
   useEffect(() => {
     const initializeAuth = async () => {
       try {
-        await setPersistence(auth, browserSessionPersistence);
+        await setPersistence(auth, browserLocalPersistence);
       } catch (error) {
         console.error("Error setting auth persistence:", error);
       }
     };
 
     initializeAuth();
-
-    // Detect duplicate tabs using localStorage
-    const checkDuplicateTab = () => {
-      const activeSession = sessionStorage.getItem('activeSession');
-      const tabId = sessionStorage.getItem('tabId');
-      
-      // If we have an active session and tabId, check if this is a duplicate
-      if (activeSession === 'true' && tabId) {
-        // Check if this tab ID is already registered in localStorage
-        const registeredTabId = localStorage.getItem('activeTabId');
-        
-        if (registeredTabId && registeredTabId !== tabId) {
-          // Another tab is already active - this is a duplicate
-          if (auth.currentUser) {
-            auth.signOut().then(() => {
-              setStatusMessage('Session expired. Please log in again.');
-            });
-            sessionStorage.clear();
-            return true;
-          }
-        } else if (!registeredTabId) {
-          // Register this tab as the active one
-          localStorage.setItem('activeTabId', tabId);
-        }
-      }
-      return false;
-    };
-
-    // Run duplicate check
-    if (checkDuplicateTab()) {
-      return;
-    }
-
-    // Generate unique tab ID if not exists
-    let tabId = sessionStorage.getItem('tabId');
-    if (!tabId) {
-      tabId = `tab_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-      sessionStorage.setItem('tabId', tabId);
-    }
 
     // Handle page show event (fires on back/forward navigation from bfcache)
     const handlePageShow = async (event: PageTransitionEvent) => {
@@ -97,41 +58,6 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
           window.location.reload();
           return;
         }
-        
-        // If reload (refresh), clear any stale flags and allow session to continue
-        if (navEntry.type === 'reload') {
-          sessionStorage.removeItem('hasNavigatedAway');
-        }
-      }
-    };
-
-    // Handle page unload - mark session for expiry and clear active tab
-    const handleBeforeUnload = () => {
-      if (auth.currentUser) {
-        sessionStorage.setItem('hasNavigatedAway', 'true');
-        
-        // Clear active tab ID from localStorage when closing/navigating away
-        const tabId = sessionStorage.getItem('tabId');
-        const activeTabId = localStorage.getItem('activeTabId');
-        if (tabId && tabId === activeTabId) {
-          localStorage.removeItem('activeTabId');
-        }
-      }
-    };
-
-    // Check for duplicate tabs when tab becomes visible
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && auth.currentUser) {
-        const tabId = sessionStorage.getItem('tabId');
-        const activeTabId = localStorage.getItem('activeTabId');
-        
-        // If there's a different active tab, this is a duplicate
-        if (activeTabId && tabId && activeTabId !== tabId) {
-          auth.signOut().then(() => {
-            setStatusMessage('Session expired. Please log in again.');
-            window.location.reload();
-          });
-        }
       }
     };
 
@@ -139,13 +65,9 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
     handlePageShow({ persisted: false } as PageTransitionEvent);
 
     window.addEventListener('pageshow', handlePageShow);
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('pageshow', handlePageShow);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -154,8 +76,6 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
       setLoading(true);
       
       if (user) {
-        // Mark this as an active session
-        sessionStorage.setItem('activeSession', 'true');
         try {
           // Force reload user to get the latest email verification status from server
           await user.reload();
@@ -289,16 +209,7 @@ const AuthWrapper: React.FC<AuthWrapperProps> = ({ db }) => {
 
   const handleLogout = async () => {
     try {
-      const tabId = sessionStorage.getItem('tabId');
-      const activeTabId = localStorage.getItem('activeTabId');
-      
-      // Clear localStorage if this is the active tab
-      if (tabId && tabId === activeTabId) {
-        localStorage.removeItem('activeTabId');
-      }
-      
       await auth.signOut();
-      sessionStorage.clear();
       setStatusMessage('');
     } catch (error) {
       console.error("Error signing out:", error);

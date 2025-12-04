@@ -607,6 +607,9 @@ const Overview: React.FC = () => {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
+              datalabels: {
+                display: false
+              },
               legend: {
                 display: true,
                 position: 'bottom',
@@ -635,7 +638,7 @@ const Overview: React.FC = () => {
             },
             scales: {
               x: {
-                stacked: true,
+                stacked: false,
                 grid: {
                   display: false
                 },
@@ -646,7 +649,7 @@ const Overview: React.FC = () => {
                 }
               },
               y: {
-                stacked: true,
+                stacked: false,
                 beginAtZero: true,
                 grid: {
                   color: 'rgba(0, 0, 0, 0.05)',
@@ -654,6 +657,13 @@ const Overview: React.FC = () => {
                 ticks: {
                   font: {
                     size: 11
+                  },
+                  stepSize: 1,
+                  callback: function(value: string | number) {
+                    const numValue = typeof value === 'string' ? parseFloat(value) : value;
+                    if (Math.floor(numValue) === numValue) {
+                      return numValue;
+                    }
                   }
                 }
               }
@@ -687,6 +697,9 @@ const Overview: React.FC = () => {
             maintainAspectRatio: false,
             cutout: '70%',
             plugins: {
+              datalabels: {
+                display: false
+              },
               legend: {
                 display: false
               },

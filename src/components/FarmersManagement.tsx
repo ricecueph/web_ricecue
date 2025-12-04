@@ -165,17 +165,29 @@ const FarmersManagement: React.FC<FarmersManagementProps> = ({ db, currentUser }
         const data = doc.data();
         console.log('Document data:', doc.id, data);
         
-        let fullName = data.fullName || 
-          (data.firstName && data.lastName 
-            ? `${data.firstName} ${data.lastName}`.trim()
-            : data.firstName || data.lastName || data.name || 'Unknown');
+        // Construct name as: FirstName MiddleInitial. LastName
+        const nameParts = [];
+        if (data.firstName) nameParts.push(data.firstName);
+        if (data.middleName) {
+          // Get only the first letter of middle name and add period
+          nameParts.push(data.middleName.charAt(0).toUpperCase() + '.');
+        }
+        if (data.lastName) nameParts.push(data.lastName);
+        
+        let fullName = nameParts.length > 0 
+          ? nameParts.join(' ').trim()
+          : data.name || 'Unknown';
         
         if (data.suffix) {
           fullName = `${fullName} ${data.suffix}`.trim();
         }
         
         const address = data.barangay || data.fullAddress || data.address || '';
-        const mobileNumber = data.mobileNumber ? data.mobileNumber.toString() : '';
+        let mobileNumber = data.mobileNumber ? data.mobileNumber.toString() : '';
+        // Add leading 0 if not present
+        if (mobileNumber && !mobileNumber.startsWith('0')) {
+          mobileNumber = '0' + mobileNumber;
+        }
         
         let registrationDate = '';
         if (data.registrationCompletedDate) {

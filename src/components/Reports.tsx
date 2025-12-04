@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { TrendingUp, Download, Filter, X, Calendar, FileDown, ChevronDown, ChevronUp } from 'lucide-react';
 import * as Chart from 'chart.js';
+import ChartDataLabels from 'chartjs-plugin-datalabels';
 import { Firestore, collectionGroup, getDocs, query, doc, getDoc } from 'firebase/firestore';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
 // Register Chart.js components
 const { Chart: ChartJS, registerables } = Chart;
-ChartJS.register(...registerables);
+ChartJS.register(...registerables, ChartDataLabels);
 
 interface ReportsProps {
   db: Firestore;
@@ -539,7 +540,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       yOffset = (pdf as any).lastAutoTable.finalY + 15;
 
       // Function to add chart to PDF with professional styling (smaller size)
-      const addChartToPDF = (canvas: HTMLCanvasElement | null, title: string, sectionNumber?: number) => {
+      const addChartToPDF = (canvas: HTMLCanvasElement | null, title: string, sectionNumber?: number, description?: string) => {
         if (!canvas) {
           console.warn(`Canvas for ${title} not found`);
           return;
@@ -560,7 +561,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             const xOffset = 15 + (imgWidth - newWidth) / 2;
             
             // Check if we need a new page
-            if (yOffset + imgHeight + 20 > pageHeight - 25) {
+            if (yOffset + imgHeight + 30 > pageHeight - 25) {
               pdf.addPage();
               yOffset = 20;
             }
@@ -574,6 +575,16 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             const displayTitle = sectionNumber ? `${sectionNumber}. ${title}` : title;
             pdf.text(displayTitle, 20, yOffset + 4);
             yOffset += 10;
+            
+            // Add description if provided
+            if (description) {
+              pdf.setFontSize(8);
+              pdf.setFont('helvetica', 'normal');
+              pdf.setTextColor(80, 80, 80);
+              const descLines = pdf.splitTextToSize(description, pageWidth - 50);
+              pdf.text(descLines, 20, yOffset);
+              yOffset += (descLines.length * 3.5) + 5;
+            }
             
             // Add chart with subtle border
             pdf.setDrawColor(230, 230, 230);
@@ -583,7 +594,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             yOffset += imgHeight + 12;
           } else {
             // Check if we need a new page
-            if (yOffset + imgHeight + 20 > pageHeight - 25) {
+            if (yOffset + imgHeight + 30 > pageHeight - 25) {
               pdf.addPage();
               yOffset = 20;
             }
@@ -597,6 +608,16 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             const displayTitle = sectionNumber ? `${sectionNumber}. ${title}` : title;
             pdf.text(displayTitle, 20, yOffset + 4);
             yOffset += 10;
+            
+            // Add description if provided
+            if (description) {
+              pdf.setFontSize(8);
+              pdf.setFont('helvetica', 'normal');
+              pdf.setTextColor(80, 80, 80);
+              const descLines = pdf.splitTextToSize(description, pageWidth - 50);
+              pdf.text(descLines, 20, yOffset);
+              yOffset += (descLines.length * 3.5) + 5;
+            }
             
             // Add chart with subtle border
             pdf.setDrawColor(230, 230, 230);
@@ -612,7 +633,22 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
 
       // Add all charts with section numbers
       console.log('Adding charts to PDF...');
-      addChartToPDF(barChartRef.current, `Disease Distribution (${diseaseDistTimePeriod === 'day' ? 'Daily' : diseaseDistTimePeriod === 'week' ? 'Weekly' : diseaseDistTimePeriod === 'year' ? 'Yearly' : 'Monthly'})`, 1);
+      
+      // Get data for insights
+      const currentDiseaseData = getDiseaseData();
+      const currentRadarData = getRadarData();
+      
+      // Calculate key insights for Disease Distribution
+      const topDisease = currentDiseaseData.length > 0 ? currentDiseaseData[0] : null;
+      const totalDiseaseCount = filteredScans.filter(s => s.diseaseName !== 'Healthy').length;
+      const diseaseDistDesc = `This chart shows the distribution of different rice leaf diseases detected over the selected time period. Each disease is represented by a different colored bar, allowing for easy comparison of disease prevalence across different time intervals.\n\nKey Insights: ${totalDiseaseCount} total disease cases detected. ${topDisease ? `${topDisease.name} is the most prevalent disease, accounting for ${topDisease.percentage}% of all cases.` : 'No disease data available.'}`;
+      
+      addChartToPDF(
+        barChartRef.current, 
+        `Disease Distribution (${diseaseDistTimePeriod === 'day' ? 'Daily' : diseaseDistTimePeriod === 'week' ? 'Weekly' : diseaseDistTimePeriod === 'year' ? 'Yearly' : 'Monthly'})`, 
+        1,
+        diseaseDistDesc
+      );
       
       // Add pie chart with colored legend
       if (pieChartRef.current) {
@@ -635,6 +671,20 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
           pdf.setFont('helvetica', 'bold');
           pdf.text('2. Case Status Breakdown', 20, yOffset + 4);
           yOffset += 10;
+          
+          // Add description with key insights
+          pdf.setFontSize(8);
+          pdf.setFont('helvetica', 'normal');
+          pdf.setTextColor(80, 80, 80);
+          const totalCases = caseStatusData.reduce((sum, item) => sum + item.value, 0);
+          const pendingCases = caseStatusData.find(d => d.label === 'Pending')?.value || 0;
+          const treatedCases = caseStatusData.find(d => d.label === 'Treated')?.value || 0;
+          const pendingPct = totalCases > 0 ? Math.round((pendingCases / totalCases) * 100) : 0;
+          const treatedPct = totalCases > 0 ? Math.round((treatedCases / totalCases) * 100) : 0;
+          const caseStatusDesc = `This doughnut chart categorizes all detected disease cases by their current status: Pending (cases awaiting treatment), Treated (cases that have received intervention), and Archived (closed or resolved cases). The percentages help track case management efficiency.\n\nKey Insights: Out of ${totalCases} total cases, ${pendingCases} (${pendingPct}%) are pending treatment, ${treatedCases} (${treatedPct}%) have been treated. ${pendingPct > 50 ? 'Action needed: High number of pending cases requires attention.' : 'Good progress on case management.'}`;
+          const caseStatusLines = pdf.splitTextToSize(caseStatusDesc, pageWidth - 50);
+          pdf.text(caseStatusLines, 20, yOffset);
+          yOffset += (caseStatusLines.length * 3.5) + 5;
           
           const startY = yOffset;
           
@@ -682,9 +732,49 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         }
       }
       
-      addChartToPDF(lineChartRef.current, `Disease Trends Over Time (${diseaseTrendsTimePeriod === 'day' ? 'Daily' : diseaseTrendsTimePeriod === 'week' ? 'Weekly' : diseaseTrendsTimePeriod === 'year' ? 'Yearly' : 'Monthly'})`, 3);
-      addChartToPDF(radarChartRef.current, 'System Performance Metrics', 4);
-      addChartToPDF(areaChartRef.current, `Total Scanned Diseases (${totalScannedTimePeriod === 'day' ? 'Daily' : totalScannedTimePeriod === 'week' ? 'Weekly' : totalScannedTimePeriod === 'year' ? 'Yearly' : 'Monthly'})`, 5);
+      // Calculate insights for Disease Trends
+      const trendData = getLineChartData(diseaseTrendsTimePeriod);
+      const latestPeriodTotals = trendData.datasets.map(ds => ({
+        disease: ds.label,
+        count: ds.data[ds.data.length - 1] as number
+      })).filter(d => d.count > 0).sort((a, b) => b.count - a.count);
+      const trendingDisease = latestPeriodTotals.length > 0 ? latestPeriodTotals[0] : null;
+      const diseaseTrendsDesc = `This line chart tracks the progression of each disease over time. The data points show the number of cases detected for each disease, helping identify trends, seasonal patterns, and potential outbreaks. Each line represents a different disease type.\n\nKey Insights: ${trendingDisease ? `In the most recent period, ${trendingDisease.disease} shows ${trendingDisease.count} cases, indicating current disease activity.` : 'No significant disease activity in recent period.'} Monitor trends to identify emerging outbreaks.`;
+      
+      addChartToPDF(
+        lineChartRef.current, 
+        `Disease Trends Over Time (${diseaseTrendsTimePeriod === 'day' ? 'Daily' : diseaseTrendsTimePeriod === 'week' ? 'Weekly' : diseaseTrendsTimePeriod === 'year' ? 'Yearly' : 'Monthly'})`, 
+        3,
+        diseaseTrendsDesc
+      );
+      
+      // Calculate insights for System Performance
+      const avgPerformance = Math.round(currentRadarData.data.reduce((sum, val) => sum + val, 0) / currentRadarData.data.length);
+      const lowestMetric = currentRadarData.labels[currentRadarData.data.indexOf(Math.min(...currentRadarData.data))];
+      const highestMetric = currentRadarData.labels[currentRadarData.data.indexOf(Math.max(...currentRadarData.data))];
+      const performanceDesc = `This radar chart evaluates the overall effectiveness of the disease monitoring system across five key performance indicators: Detection Rate (accuracy of disease identification), Response Time (speed of intervention), Treatment Success (effectiveness of applied treatments), Prevention (early detection of mild cases), and Monitoring (data completeness and recent activity).\n\nKey Insights: Overall system performance is ${avgPerformance}%. Strongest area: ${highestMetric}. Area needing improvement: ${lowestMetric}. ${avgPerformance >= 70 ? 'System is performing well.' : 'System requires optimization.'}`;
+      
+      addChartToPDF(
+        radarChartRef.current, 
+        'System Performance Metrics', 
+        4,
+        performanceDesc
+      );
+      
+      // Calculate insights for Total Scanned
+      const areaData = getAreaChartData(totalScannedTimePeriod);
+      const totalScanned = (areaData.datasets[0].data as number[]).reduce((sum, val) => sum + val, 0);
+      const peakValue = Math.max(...(areaData.datasets[0].data as number[]));
+      const peakIndex = (areaData.datasets[0].data as number[]).indexOf(peakValue);
+      const peakPeriod = areaData.labels[peakIndex];
+      const totalScannedDesc = `This area chart displays the cumulative total of all disease cases detected over the selected time period. The shaded area represents the volume of disease activity, helping visualize overall disease pressure and identify peak periods of infection across all disease types.\n\nKey Insights: ${totalScanned} total disease cases scanned across all periods. Peak activity occurred in ${peakPeriod} with ${peakValue} cases. ${peakValue > 0 ? 'This indicates a period of high disease pressure requiring focused intervention.' : 'Disease activity is currently low.'}`;
+      
+      addChartToPDF(
+        areaChartRef.current, 
+        `Total Scanned Diseases (${totalScannedTimePeriod === 'day' ? 'Daily' : totalScannedTimePeriod === 'week' ? 'Weekly' : totalScannedTimePeriod === 'year' ? 'Yearly' : 'Monthly'})`, 
+        5,
+        totalScannedDesc
+      );
 
       // Add summary data tables on new page
       pdf.addPage();
@@ -985,14 +1075,14 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
     const currentYear = currentDate.getFullYear();
     
     if (period === 'day') {
-      // Last 14 days
+      // Last 7 days
       const labels: string[] = [];
-      for (let i = 13; i >= 0; i--) {
+      for (let i = 6; i >= 0; i--) {
         const date = new Date(currentDate);
         date.setDate(date.getDate() - i);
         labels.push(`${date.getMonth() + 1}/${date.getDate()}`);
       }
-      return { labels, periods: 14 };
+      return { labels, periods: 7 };
     } else if (period === 'week') {
       // Last 5 weeks - sequential numbering
       const labels: string[] = [];
@@ -1025,7 +1115,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
       // Calculate days back from current day
       const diffTime = currentDate.getTime() - date.getTime();
       const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-      return 13 - diffDays; // Reverse index (most recent = 13)
+      return 6 - diffDays; // Reverse index (most recent = 6)
     } else if (period === 'week') {
       // Calculate weeks back from current week
       const diffTime = currentDate.getTime() - date.getTime();
@@ -1104,11 +1194,14 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
         backgroundColor: diseaseColors[disease] + '1A',
         tension: 0.4,
         borderWidth: 2.5,
-        pointRadius: 0,
-        pointHoverRadius: 6,
+        pointRadius: 4,
+        pointBackgroundColor: diseaseColors[disease],
+        pointBorderColor: '#fff',
+        pointBorderWidth: 2,
+        pointHoverRadius: 8,
         pointHoverBackgroundColor: diseaseColors[disease],
         pointHoverBorderColor: '#fff',
-        pointHoverBorderWidth: 2,
+        pointHoverBorderWidth: 3,
       }))
     };
   };
@@ -1240,6 +1333,9 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
+              datalabels: {
+                display: false
+              },
               legend: {
                 display: true,
                 position: 'bottom',
@@ -1268,7 +1364,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             },
             scales: {
               x: {
-                stacked: true,
+                stacked: false,
                 grid: {
                   display: false
                 },
@@ -1279,7 +1375,7 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
                 }
               },
               y: {
-                stacked: true,
+                stacked: false,
                 beginAtZero: true,
                 grid: {
                   color: 'rgba(0, 0, 0, 0.05)',
@@ -1327,6 +1423,9 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
             maintainAspectRatio: false,
             cutout: '70%',
             plugins: {
+              datalabels: {
+                display: false
+              },
               legend: {
                 display: false
               },
@@ -1401,6 +1500,9 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
               }
             },
             plugins: {
+              datalabels: {
+                display: false
+              },
               legend: {
                 display: false
               },
@@ -1467,6 +1569,24 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
                     return `${context.dataset.label}: ${context.parsed.y} cases`;
                   }
                 }
+              },
+              datalabels: {
+                display: function(context) {
+                  return context.dataset.data[context.dataIndex] > 0;
+                },
+                color: function(context) {
+                  return context.dataset.borderColor as string;
+                },
+                font: {
+                  weight: 'bold',
+                  size: 10
+                },
+                anchor: 'end',
+                align: 'top',
+                offset: 4,
+                formatter: function(value) {
+                  return value;
+                }
               }
             },
             scales: {
@@ -1523,6 +1643,22 @@ const Reports: React.FC<ReportsProps> = ({ db }) => {
               intersect: false,
             },
             plugins: {
+              datalabels: {
+                display: function(context) {
+                  return context.dataset.data[context.dataIndex] > 0;
+                },
+                color: '#4DB6AC',
+                font: {
+                  weight: 'bold',
+                  size: 10
+                },
+                anchor: 'end',
+                align: 'top',
+                offset: 4,
+                formatter: function(value) {
+                  return value;
+                }
+              },
               legend: {
                 display: false
               },

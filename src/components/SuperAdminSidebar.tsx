@@ -101,11 +101,17 @@ const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
         return createdDate && createdDate > lastViewedFarmers;
       }).length;
 
-      // Count new monitoring cases (only those created after last view)
+      // Count new monitoring cases (only those created after last view, excluding healthy)
       const scansQuery = query(collectionGroup(db, 'scans'));
       const scansSnapshot = await getDocs(scansQuery);
       const newMonitoring = scansSnapshot.docs.filter(doc => {
         const data = doc.data();
+        
+        // Exclude healthy scans
+        const diseaseName = (data.diseaseName || '').toLowerCase();
+        if (diseaseName === 'healthy' || diseaseName.includes('healthy')) {
+          return false;
+        }
         
         // Only show items created after last view
         let scanDate = null;

@@ -146,8 +146,8 @@ function App() {
             <div className="w-16 h-16 bg-gradient-to-br from-purple-500 to-purple-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
               <TrendingUp className="w-8 h-8 text-white" />
             </div>
-            <h2 className="text-2xl font-bold text-gray-800 mb-4">Reports and Analytics</h2>
-            <p className="text-gray-600">Comprehensive analytics dashboard coming soon...</p>
+            <h2 className="text-2xl font-bold text-gray-800 mb-4">Reports</h2>
+            <p className="text-gray-600">Comprehensive reports dashboard coming soon...</p>
           </div>
         );
       case 'announcement':
@@ -173,7 +173,7 @@ function App() {
       <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} />
       
       <div className="lg:ml-64 p-6 lg:p-8">
-        <div className="max-w-7xl mx-auto">
+        <div className="w-[90%] mx-auto">
           {activeTab !== 'announcement' && activeTab !== 'admins' && activeTab !== 'farmers' && activeTab !== 'monitoring' && (
             <div className="mb-8 pt-12 lg:pt-0">
               <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 lg:p-8">

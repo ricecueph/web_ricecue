@@ -10,6 +10,7 @@ interface Admin {
   id: string;
   firstName: string;
   lastName: string;
+  middleName?: string;
   email: string;
   homeAddress: string;
   mobileNumber: string;
@@ -174,13 +175,20 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
         const data = doc.data();
         console.log('Document data:', doc.id, data);
         
+        // Format mobile number with leading 0
+        let mobileNumber = data.mobileNumber ? String(data.mobileNumber) : '';
+        if (mobileNumber && !mobileNumber.startsWith('0')) {
+          mobileNumber = '0' + mobileNumber;
+        }
+        
         adminsList.push({
           id: doc.id,
           firstName: data.firstName || '',
           lastName: data.lastName || '',
+          middleName: data.middleName || '',
           email: data.email || '',
           homeAddress: data.homeAddress || data.barangay || '',
-          mobileNumber: String(data.mobileNumber || ''),
+          mobileNumber: mobileNumber,
           status: data.accountStatus || data.status || 'Pending',
           gender: data.gender || data.sex || '',
           role: data.role || '',
@@ -354,7 +362,18 @@ const AdminManagement: React.FC<AdminManagementProps> = ({ db, currentUser }) =>
   }, [fetchAdmins, db]);
 
   const getFullName = (admin: Admin) => {
-    let fullName = `${admin.firstName} ${admin.lastName}`.trim();
+    // Construct name as: FirstName MiddleInitial. LastName
+    const nameParts = [];
+    if (admin.firstName) nameParts.push(admin.firstName);
+    if (admin.middleName) {
+      // Get only the first letter of middle name and add period
+      nameParts.push(admin.middleName.charAt(0).toUpperCase() + '.');
+    }
+    if (admin.lastName) nameParts.push(admin.lastName);
+    
+    let fullName = nameParts.length > 0 
+      ? nameParts.join(' ').trim()
+      : 'Unknown';
     
     if (admin.suffix) {
       fullName = `${fullName} ${admin.suffix}`.trim();

@@ -283,9 +283,30 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
 
       showToast('success', 'Registration successful! Please verify your email, then wait for Super Admin approval before logging in.');
       
-      setTimeout(() => {
-        onBack();
-      }, 5000);
+      // Reset form data
+      setFormData({
+        firstName: '',
+        lastName: '',
+        middleInitial: '',
+        suffix: '',
+        mobileNumber: '',
+        sex: '',
+        birthDay: '',
+        birthMonth: '',
+        birthYear: '',
+        street: '',
+        barangay: '',
+        municipality: '',
+        province: '',
+        email: '',
+        password: '',
+        confirmPassword: ''
+      });
+      setCurrentStep(1);
+      setTermsAccepted(false);
+      
+      // Redirect immediately to login page
+      onBack();
 
     } catch (error: any) {
       let message = 'Registration failed. Please try again';
@@ -470,7 +491,7 @@ const Register: React.FC<RegisterProps> = ({ onBack }) => {
                   For inquiries, feedback, or data privacy concerns, please contact:
                 </p>
                 <div className="mt-3 space-y-1">
-                  <p>Email: <a href="mailto:itsricecue@gmail.com" className="text-[#FDA800] hover:underline">itsricecue@gmail.com</a></p>
+                  <p>Email: <a href="mailto:ricecueph@gmail.com" className="text-[#FDA800] hover:underline">ricecueph@gmail.com</a></p>
                   <p>Southern Luzon State University – Lucban</p>
                   <p>Tayabas City Agriculture Office</p>
                 </div>

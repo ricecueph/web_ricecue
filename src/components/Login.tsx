@@ -18,7 +18,6 @@ interface Toast {
 const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'admin' | 'super_admin'>('admin');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -62,51 +61,8 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
         const userData = userDoc.data();
         const userRole = userData.role;
         
-        // Strictly validate that the selected role matches the user's actual role
-        if (userRole !== role) {
-          // User selected wrong role - deny access
-          const actualRoleDisplay = userRole === 'super_admin' ? 'Super Admin' : 'Admin';
-          const selectedRoleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
-          
-          // Log failed login attempt
-          try {
-            const logsRef = collection(db, 'activityLogs');
-            await setDoc(doc(logsRef), {
-              userId: user.uid,
-              userName: userData.fullName || `${userData.firstName || ''} ${userData.lastName || ''}`.trim(),
-              email: userData.email || email,
-              role: userRole,
-              action: `Failed login attempt - Wrong role selected`,
-              details: {
-                actualRole: userRole,
-                selectedRole: role,
-                timestamp: new Date().toISOString()
-              },
-              timestamp: new Date(),
-              status: 'error',
-              createdAt: new Date().toISOString()
-            });
-          } catch (logError) {
-            console.error('Error logging failed attempt:', logError);
-          }
-          
-          showToast('error', `Access denied. Your account is registered as ${actualRoleDisplay}, but you selected ${selectedRoleDisplay}. Please select the correct role.`);
-          await auth.signOut();
-          setLoading(false);
-          return;
-        }
-        
-        // Role matches - allow login
-        const roleDisplay = role === 'super_admin' ? 'Super Admin' : 'Admin';
-        
-        // Clear any stale session flags and set up new session
-        sessionStorage.clear();
-        localStorage.removeItem('activeTabId'); // Clear any previous active tab
-        
-        const newTabId = `tab_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-        sessionStorage.setItem('tabId', newTabId);
-        sessionStorage.setItem('activeSession', 'true');
-        localStorage.setItem('activeTabId', newTabId); // Register this tab as active
+        // Automatically use the user's actual role from their account
+        const roleDisplay = userRole === 'super_admin' ? 'Super Admin' : 'Admin';
         
         // Log successful login activity
         try {
@@ -119,7 +75,7 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
             action: `User logged in as ${roleDisplay}`,
             details: {
               loginTime: new Date().toISOString(),
-              selectedRole: role
+              userRole: userRole
             },
             timestamp: new Date(),
             status: 'success',
@@ -254,27 +210,9 @@ const Login: React.FC<LoginProps> = ({ onRegister, onForgotPassword }) => {
               />
             </div>
 
-            <h2 className="text-2xl sm:text-3xl font-bold text-center text-gray-800 mb-4 sm:mb-6">Login</h2>
-
-            <div className="flex justify-center mb-6">
-              <div className="flex items-center bg-gray-100 rounded-xl p-1 w-full sm:w-auto">
-                {['admin', 'super_admin'].map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRole(r as 'admin' | 'super_admin')}
-                    className={`flex-1 sm:flex-initial px-4 sm:px-5 py-2 rounded-lg font-medium text-xs sm:text-sm transition-all duration-200 ${
-                      role === r
-                        ? 'bg-[#FDA800] text-white shadow'
-                        : 'text-gray-700 hover:text-[#FDA800] hover:bg-white/70'
-                    }`}
-                    disabled={loading}
-                  >
-                    {r === 'admin' ? 'Admin' : 'Super Admin'}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-center mb-6 sm:mb-8">
+              Login to <span className="text-[#fda800]">RiceCue</span>
+            </h2>
 
             <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
               <div>
